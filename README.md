@@ -1,5 +1,9 @@
 # LuminaDesk
 
+[![CI](https://github.com/chunlong1115/LuminaDesk/actions/workflows/ci.yml/badge.svg)](https://github.com/chunlong1115/LuminaDesk/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/chunlong1115/LuminaDesk)](https://github.com/chunlong1115/LuminaDesk/releases)
+
 Windows 11 x64 桌面美化与效率工具：把桌面图标、文件夹与小组件收进壁纸层，配一个 macOS 风格 Dock，**不移动、不改写你的原始文件**。
 
 > 桌面层直接挂在 WorkerW 壁纸层（桌面图标之下）；窗口异常退出后会在下次启动自动重绘壁纸、恢复系统图标，不留残影。
@@ -25,6 +29,8 @@ Windows 11 x64 桌面美化与效率工具：把桌面图标、文件夹与小�
 > 首次运行会接管桌面图标层。可在控制台「桌面」设置中随时关闭接管，恢复系统原桌面。
 
 ## 开发
+
+环境要求：Node.js 20+、pnpm 10+、Rust stable（含 `rustfmt`、`clippy`）、WebView2 运行时。
 
 ```bash
 pnpm install
@@ -84,6 +90,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\s3-noactivate.ps1
 - 阶段 3 浮层穿透：[`docs/spike/2026-11-02-phase3-widgets-layer.md`](docs/spike/2026-11-02-phase3-widgets-layer.md)
 - 阶段 3 组件管理器：[`docs/spike/2026-11-03-phase3-widget-manager.md`](docs/spike/2026-11-03-phase3-widget-manager.md)
 - 阶段 3 E2E 验收清单：[`docs/spike/2026-11-03-phase3-e2e-checklist.md`](docs/spike/2026-11-03-phase3-e2e-checklist.md)
+
+## 参与贡献
+
+- 开发流程、代码约定与提交前自检清单：[CONTRIBUTING.md](CONTRIBUTING.md)
+- 安全问题请走私密报告，不要公开提交 Issue：[SECURITY.md](SECURITY.md)
+- CI 会在 Windows 上执行与前文「校验」同等的检查（类型、Lint、前端/Rust 单测、fmt、clippy）。
 
 ## 许可证
 

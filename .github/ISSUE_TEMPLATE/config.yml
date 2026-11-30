@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全问题
+    url: https://github.com/chunlong1115/LuminaDesk/security/advisories/new
+    about: 请通过私密漏洞报告反馈安全问题，不要公开提交 Issue
+  - name: 使用与构建文档
+    url: https://github.com/chunlong1115/LuminaDesk#readme
+    about: 安装、系统要求与开发命令见 README

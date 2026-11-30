@@ -1,0 +1,53 @@
+name: Bug 反馈
+description: 报告可复现的缺陷
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先搜索已有 Issue。涉及桌面层/点击穿透的问题，请务必附上系统版本与缩放比例。
+  - type: input
+    id: version
+    attributes:
+      label: LuminaDesk 版本
+      description: 控制台或安装包文件名中的版本号
+      placeholder: v0.1.1
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: 系统环境
+      description: Windows 版本、显示器数量、缩放比例、是否为多屏
+      placeholder: Windows 11 22631 / 单屏 / 125%
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 启动应用
+        2. 双击桌面文件夹
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 可附截图；日志位于托盘菜单「打开日志目录」
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志（可选）
+      render: text
