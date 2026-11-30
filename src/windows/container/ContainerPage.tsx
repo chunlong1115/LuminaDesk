@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+﻿import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   containerIcon,
   containerListItems,
@@ -6,6 +6,7 @@ import {
   containerOpenItem,
   containerRevealItem,
   containerSaveLayout,
+  desktopIconsGet,
   EVENTS,
   groupAddItem,
   groupCreate,
@@ -15,15 +16,27 @@ import {
   type GroupEntry,
 } from "../../lib/ipc";
 import { diagTick, shouldEnableDiag } from "../../lib/diag";
-import { WidgetsLayer } from "../../components/widgets/WidgetsLayer";
-import { useWidgets } from "../../stores/widgets";
-import { dropEntries, resolvePos, snapPos, type Pos } from "./dragMath";
+import { setHitLock } from "../../lib/hitLock";
+import { useDock } from "../../stores/dock";
+import {
+  autoArrange,
+  cellKey,
+  cellOf,
+  dropEntries,
+  resolvePos,
+  snapToCell,
+  type DragParams,
+  type Pos,
+} from "./dragMath";
 import styles from "./ContainerPage.module.css";
 
-const DRAG: import("./dragMath").DragParams = {
+/** 内置「桌面」分组 id（仅作排序容器，不展示为盒子） */
+const DESKTOP_GROUP_ID = "desktop";
+
+const DRAG: DragParams = {
   cellW: 104,
   cellH: 96,
-  cols: 5,
+  cols: 8,
   originX: 16,
   originY: 16,
   snap: 8,
@@ -35,23 +48,28 @@ interface MenuState {
   path: string | null; // null = 空白区菜单（新建分组）
 }
 
-/** 桌面容器（壁纸层、图标之下）：只读虚拟列表 + 拖拽摆放 + 虚拟分组 */
-export function ContainerPage() {
+/**
+ * 桌面图标层（只在浮层窗口渲染）：
+ * 只读虚拟列表 + 拖拽摆放 + 虚拟分组。
+ * 壁纸层容器窗口位于系统 SHELLDLL_DefView 之下，收不到任何鼠标事件，
+ * 因此该窗口不再绘制图标（仅保留诊断滴答），交互统一放到 widgets-0 浮层：
+ * 每个图标上报命中区（data-hit-region），可点可选可拖。
+ */
+export function ContainerPage({ surface = "container" }: { surface?: "container" | "overlay" }) {
+  const active = surface === "overlay";
+  const dockEnabled = useDock((s) => s.enabled);
+
   const [items, setItems] = useState<ContainerItem[]>([]);
   const [positions, setPositions] = useState<Map<string, Pos>>(new Map());
   const [icons, setIcons] = useState<Map<string, string>>(new Map());
   const [iconErrors, setIconErrors] = useState<Map<string, string>>(new Map());
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [groups, setGroups] = useState<GroupEntry[]>([]);
+  /** 接管桌面（系统图标已隐藏）：自由图标全部收进「桌面」盒子 */
+  const [takeover, setTakeover] = useState(false);
+  const [vw, setVw] = useState(() => window.innerWidth);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [groupSubmenu, setGroupSubmenu] = useState(false);
-  // 浮层模式开启时容器窗口隐藏组件层（浮层窗口负责渲染，防双窗口重复显示）
-  const aboveIcons = useWidgets((s) => s.aboveIcons);
-
-  // 水合必须在容器窗口触发（浮层模式下 WidgetsLayer 不挂载，无法借其订阅广播）
-  useEffect(() => {
-    useWidgets.getState().hydrate();
-  }, []);
 
   const dragRef = useRef<{
     startX: number;
@@ -65,19 +83,40 @@ export function ContainerPage() {
     null,
   );
   const pageRef = useRef<HTMLDivElement>(null);
-  const [dragPos, setDragPos] = useState<Pos | null>(null);
-  const [band, setBand] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  /** 拖拽中的图标 DOM：位移走 transform（合成层），不触发 React 重渲染 */
+  const dragElRef = useRef<HTMLDivElement | null>(null);
+  const slotElRef = useRef<HTMLDivElement | null>(null);
+  const bandElRef = useRef<HTMLDivElement | null>(null);
+  const rafRef = useRef<number | null>(null);
+  /** 仅在校验阈值后置位，用于给被拖图标加抓取样式 */
+  const [draggingPath, setDraggingPath] = useState<string | null>(null);
+
+  // rAF 回调里读取最新状态（避免把拖拽回调重建为每帧依赖）
+  const latestSelected = useRef<Set<string>>(new Set());
+  const latestParams = useRef<DragParams | null>(null);
+  const latestOccupied = useRef<(exclude: Set<string>) => Set<string>>(() => new Set());
+
+  // 网格列数随视口宽度推导（拖拽吸附与自动排列共用）
+  const params = useMemo<DragParams>(
+    () => ({
+      ...DRAG,
+      cols: Math.max(2, Math.floor((vw - DRAG.originX * 2) / DRAG.cellW)),
+    }),
+    [vw],
+  );
 
   // 初始加载 + fs-changed 刷新（300ms 去抖由 Rust 侧完成）
   const refresh = useCallback(async () => {
     try {
-      const [list, layout, gs] = await Promise.all([
+      const [list, layout, gs, hidden] = await Promise.all([
         containerListItems(),
         containerLoadLayout(),
         groupList(),
+        desktopIconsGet(),
       ]);
       setItems(list);
       setGroups(gs);
+      setTakeover(hidden);
       setPositions(new Map(layout.map((e) => [e.path, { x: e.x, y: e.y }])));
     } catch (e) {
       console.error("refresh failed", e);
@@ -85,18 +124,32 @@ export function ContainerPage() {
   }, []);
 
   useEffect(() => {
+    if (!active) return;
     void refresh();
-    let unlisten: (() => void) | undefined;
+    const unlisteners: (() => void)[] = [];
     void onEvent(EVENTS.fsChanged, () => {
       void refresh();
-    }).then((f) => {
-      unlisten = f;
-    });
-    return () => unlisten?.();
-  }, [refresh]);
+    }).then((f) => unlisteners.push(f));
+    void onEvent<GroupEntry[]>(EVENTS.groupsChanged, setGroups).then((f) =>
+      unlisteners.push(f),
+    );
+    void onEvent<boolean>(EVENTS.desktopIconsChanged, setTakeover).then((f) =>
+      unlisteners.push(f),
+    );
+    return () => unlisteners.forEach((f) => f());
+  }, [refresh, active]);
+
+  // 视口宽度变化 → 重新计算列数（吸附边界随之更新）
+  useEffect(() => {
+    if (!active) return;
+    const onResize = () => setVw(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [active]);
 
   // 图标懒加载（shell 图标 → base64，按路径缓存；失败不再重试）
   useEffect(() => {
+    if (!active) return;
     let cancelled = false;
     for (const item of items) {
       if (icons.has(item.path) || iconErrors.has(item.path)) continue;
@@ -118,7 +171,7 @@ export function ContainerPage() {
     return () => {
       cancelled = true;
     };
-  }, [items, icons, iconErrors]);
+  }, [items, icons, iconErrors, active]);
 
   // 诊断滴答（S4 回归）：仅 ?diag=1（debug 构建自动携带）时每秒上报
   useEffect(() => {
@@ -131,6 +184,7 @@ export function ContainerPage() {
 
   // 桌面右键替换：钩子拦截桌面右键 → 在容器局部坐标弹出自定义菜单
   useEffect(() => {
+    if (!active) return;
     let unlisten: (() => void) | undefined;
     void onEvent<{ x: number; y: number }>(EVENTS.desktopMenuClick, (p) => {
       setMenu({ x: p.x, y: p.y, path: null });
@@ -139,26 +193,135 @@ export function ContainerPage() {
       unlisten = f;
     });
     return () => unlisten?.();
-  }, []);
+  }, [active]);
+
+  // 已归入自定义盒子的图标不再占用桌面自由网格（接管后由盒子统一展示）
+  const assigned = useMemo(
+    () =>
+      new Set(
+        groups.filter((g) => g.id !== DESKTOP_GROUP_ID).flatMap((g) => g.item_paths),
+      ),
+    [groups],
+  );
+
+  /** 自由网格可见项：接管桌面时隐藏（全部进盒子），否则只显示未归组项 */
+  const visibleItems = useMemo(
+    () => (takeover ? [] : items.filter((it) => !assigned.has(it.path))),
+    [takeover, items, assigned],
+  );
 
   const indexOf = useMemo(() => {
     const m = new Map<string, number>();
-    items.forEach((item, i) => m.set(item.path, i));
+    visibleItems.forEach((item, i) => m.set(item.path, i));
     return m;
-  }, [items]);
+  }, [visibleItems]);
 
   const posOf = useCallback(
     (item: ContainerItem): Pos => {
       const saved = positions.get(item.path);
-      return resolvePos(saved, indexOf.get(item.path) ?? 0, DRAG);
+      return resolvePos(saved, indexOf.get(item.path) ?? 0, params);
     },
-    [positions, indexOf],
+    [positions, indexOf, params],
+  );
+
+  /** 其它图标占用的格子（排除本次拖拽的项），用于吸附时避让 */
+  const occupiedCells = useCallback(
+    (exclude: Set<string>): Set<string> => {
+      const set = new Set<string>();
+      for (const it of visibleItems) {
+        if (exclude.has(it.path)) continue;
+        set.add(cellKey(cellOf(posOf(it), params)));
+      }
+      return set;
+    },
+    [visibleItems, posOf, params],
   );
 
   const clearMenu = useCallback(() => {
     setMenu(null);
     setGroupSubmenu(false);
   }, []);
+
+  // 每帧拖动只读这些最新值（避免闭包过期）
+  latestSelected.current = selected;
+  latestParams.current = params;
+  latestOccupied.current = occupiedCells;
+
+  /** 把落点预览框移到吸附后的目标格 */
+  const paintSlot = useCallback((cur: Pos) => {
+    const slot = slotElRef.current;
+    const d = dragRef.current;
+    const p = latestParams.current;
+    if (!slot || !d || !p) return;
+    const moving = new Set(latestSelected.current);
+    moving.add(d.path);
+    const target = snapToCell(cur, p, latestOccupied.current(moving), p.cols - 1);
+    slot.style.transform = `translate3d(${target.x}px, ${target.y}px, 0)`;
+  }, []);
+
+  /** 合并到下一个动画帧：位移用 transform 直写 DOM，避免每帧 React 重渲染 */
+  const schedulePaint = useCallback(() => {
+    if (rafRef.current !== null) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      const d = dragRef.current;
+      if (d?.moved) {
+        const el = dragElRef.current;
+        if (el) {
+          el.style.transform = `translate3d(${d.cur.x - d.origin.x}px, ${
+            d.cur.y - d.origin.y
+          }px, 0)`;
+        }
+        paintSlot(d.cur);
+      }
+      const b = bandRef.current;
+      const bandEl = bandElRef.current;
+      if (b && bandEl) {
+        bandEl.style.left = `${Math.min(b.x0, b.x1)}px`;
+        bandEl.style.top = `${Math.min(b.y0, b.y1)}px`;
+        bandEl.style.width = `${Math.abs(b.x1 - b.x0)}px`;
+        bandEl.style.height = `${Math.abs(b.y1 - b.y0)}px`;
+      }
+    });
+  }, [paintSlot]);
+
+  /** 复位拖拽期间直写的视觉状态 */
+  const resetVisuals = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (dragElRef.current) dragElRef.current.style.transform = "";
+    if (bandElRef.current) bandElRef.current.style.display = "none";
+  }, []);
+
+  // 拖拽开始（draggingPath 变化）→ 首帧前就位，避免预览/图标闪回原位
+  useLayoutEffect(() => {
+    const d = dragRef.current;
+    if (!draggingPath || !d) return;
+    const el = dragElRef.current;
+    if (el) {
+      el.style.transform = `translate3d(${d.cur.x - d.origin.x}px, ${
+        d.cur.y - d.origin.y
+      }px, 0)`;
+    }
+    paintSlot(d.cur);
+  }, [draggingPath, paintSlot]);
+
+  /** 自动排列：按当前顺序把自由图标铺回网格 */
+  const doAutoArrange = useCallback(() => {
+    const entries = autoArrange(
+      visibleItems.map((it) => it.path),
+      params,
+    );
+    setPositions((m) => {
+      const nm = new Map(m);
+      for (const en of entries) nm.set(en.path, { x: en.x, y: en.y });
+      return nm;
+    });
+    if (entries.length > 0) void containerSaveLayout(entries);
+    clearMenu();
+  }, [visibleItems, params, clearMenu]);
 
   const toLocal = useCallback((e: React.PointerEvent): Pos => {
     const rect = pageRef.current?.getBoundingClientRect();
@@ -169,6 +332,8 @@ export function ContainerPage() {
     (e: React.PointerEvent, item?: ContainerItem) => {
       if (e.button !== 0) return;
       clearMenu();
+      // 浮层窗口只在命中区内收鼠标：置位命中锁，指针移出图标矩形后拖动不中断
+      setHitLock(true);
       const p = toLocal(e);
       if (item) {
         const multi = e.ctrlKey || e.metaKey;
@@ -190,11 +355,18 @@ export function ContainerPage() {
         };
         (e.target as HTMLElement).setPointerCapture(e.pointerId);
       } else {
-        // 空白区：开始框选
+        // 空白区：开始框选（框体直写 DOM，避免每帧重渲染图标列表）
         setSelected(new Set());
         const b = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
         bandRef.current = b;
-        setBand(b);
+        const bandEl = bandElRef.current;
+        if (bandEl) {
+          bandEl.style.display = "block";
+          bandEl.style.left = `${p.x}px`;
+          bandEl.style.top = `${p.y}px`;
+          bandEl.style.width = "0px";
+          bandEl.style.height = "0px";
+        }
         (e.target as HTMLElement).setPointerCapture(e.pointerId);
       }
     },
@@ -208,68 +380,122 @@ export function ContainerPage() {
         const d = dragRef.current;
         const dx = p.x - d.startX;
         const dy = p.y - d.startY;
-        if (!d.moved && Math.hypot(dx, dy) > 4) d.moved = true;
+        if (!d.moved && Math.hypot(dx, dy) > 4) {
+          d.moved = true;
+          setDraggingPath(d.path); // 只在这里触发一次重渲染
+        }
         if (d.moved) {
           d.cur = { x: d.origin.x + dx, y: d.origin.y + dy };
-          setDragPos(d.cur);
+          schedulePaint();
         }
       } else if (bandRef.current) {
         const b = { ...bandRef.current, x1: p.x, y1: p.y };
         bandRef.current = b;
-        setBand(b);
+        schedulePaint();
       }
     },
-    [toLocal],
+    [toLocal, schedulePaint],
   );
 
-  const onPointerUp = useCallback(() => {
-    if (dragRef.current) {
-      const d = dragRef.current;
-      if (d.moved) {
-        // 用 ref 里的最终位置（状态异步，读 state 会滞后一帧导致落点偏移）
-        const snapped = snapPos(d.cur, DRAG);
-        const selectedItems = items.filter((it) => selected.has(it.path));
-        const origins = selectedItems.map((it) => ({
-          path: it.path,
-          origin: posOf(it),
-        }));
-        const entries = dropEntries(origins, d.path, snapped.x, snapped.y);
-        if (entries.length > 0) {
-          // 本地立即回填全部移动项（含未持久化的选中项）
-          setPositions((m) => {
-            const nm = new Map(m);
-            for (const en of entries) nm.set(en.path, { x: en.x, y: en.y });
-            return nm;
-          });
-          void containerSaveLayout(entries);
+  const onPointerUp = useCallback(
+    (e: React.PointerEvent) => {
+      resetVisuals();
+      if (dragRef.current) {
+        const d = dragRef.current;
+        if (d.moved) {
+          // 拖到收纳盒上 → 归入该分组，桌面自由网格不再显示该项
+          // （拖拽中的图标 z-index 更高，需从命中栈中找最上层的盒子）
+          const boxEl = document
+            .elementsFromPoint(e.clientX, e.clientY)
+            .map((el) => el.closest<HTMLElement>("[data-group-id]"))
+            .find((el): el is HTMLElement => el !== null);
+          const boxId = boxEl?.dataset.groupId;
+          if (boxId && boxId !== DESKTOP_GROUP_ID) {
+            const paths = new Set(selected);
+            paths.add(d.path);
+            void (async () => {
+              for (const path of paths) await groupAddItem(boxId, path);
+              setGroups(await groupList());
+            })();
+            dragRef.current = null;
+            setDraggingPath(null);
+            setHitLock(false);
+            return;
+          }
+
+          // 用 ref 里的最终位置（状态异步，读 state 会滞后一帧导致落点偏移）
+          const moving = new Set(selected);
+          moving.add(d.path);
+          const occupied = occupiedCells(moving);
+          const snapped = snapToCell(d.cur, params, occupied, params.cols - 1);
+          const selectedItems = visibleItems.filter((it) => moving.has(it.path));
+          const origins = selectedItems.map((it) => ({
+            path: it.path,
+            origin: posOf(it),
+          }));
+          const entries = dropEntries(origins, d.path, snapped.x, snapped.y);
+          if (entries.length > 0) {
+            // 本地立即回填全部移动项（含未持久化的选中项）
+            setPositions((m) => {
+              const nm = new Map(m);
+              for (const en of entries) nm.set(en.path, { x: en.x, y: en.y });
+              return nm;
+            });
+            void containerSaveLayout(entries);
+          }
         }
+        dragRef.current = null;
+        setDraggingPath(null);
+      } else if (bandRef.current) {
+        // 框选结束：命中检测
+        const b = bandRef.current;
+        const bx0 = Math.min(b.x0, b.x1);
+        const by0 = Math.min(b.y0, b.y1);
+        const bx1 = Math.max(b.x0, b.x1);
+        const by1 = Math.max(b.y0, b.y1);
+        const hit = new Set<string>();
+        visibleItems.forEach((item) => {
+          const pos = posOf(item);
+          if (
+            pos.x + params.cellW > bx0 &&
+            pos.x < bx1 &&
+            pos.y + params.cellH > by0 &&
+            pos.y < by1
+          ) {
+            hit.add(item.path);
+          }
+        });
+        if (hit.size > 0) setSelected(hit);
+        bandRef.current = null;
       }
+      setHitLock(false);
+    },
+    [
+      resetVisuals,
+      visibleItems,
+      selected,
+      posOf,
+      params,
+      occupiedCells,
+    ],
+  );
+
+  // 指针取消/窗口失焦时兜底释放命中锁，避免整窗长期可点
+  useEffect(() => {
+    const release = () => {
       dragRef.current = null;
-      setDragPos(null);
-    } else if (bandRef.current) {
-      // 框选结束：命中检测
-      const b = bandRef.current;
-      const bx0 = Math.min(b.x0, b.x1);
-      const by0 = Math.min(b.y0, b.y1);
-      const bx1 = Math.max(b.x0, b.x1);
-      const by1 = Math.max(b.y0, b.y1);
-      const hit = new Set<string>();
-      items.forEach((item) => {
-        const pos = posOf(item);
-        if (
-          pos.x + DRAG.cellW > bx0 &&
-          pos.x < bx1 &&
-          pos.y + DRAG.cellH > by0 &&
-          pos.y < by1
-        ) {
-          hit.add(item.path);
-        }
-      });
-      if (hit.size > 0) setSelected(hit);
       bandRef.current = null;
-      setBand(null);
-    }
-  }, [items, selected, posOf]);
+      resetVisuals();
+      setDraggingPath(null);
+      setHitLock(false);
+    };
+    window.addEventListener("blur", release);
+    return () => {
+      window.removeEventListener("blur", release);
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      setHitLock(false);
+    };
+  }, [resetVisuals]);
 
   const onContextMenu = useCallback(
     (e: React.MouseEvent, item?: ContainerItem) => {
@@ -295,7 +521,7 @@ export function ContainerPage() {
   );
 
   const doGroupCreate = useCallback(async () => {
-    const name = window.prompt("分组名称");
+    const name = window.prompt("收纳箱名称");
     if (!name) return;
     const gs = await groupCreate(name);
     setGroups(gs);
@@ -304,6 +530,9 @@ export function ContainerPage() {
       if (g) await doGroupAdd(g.id, menu.path);
     }
   }, [menu, doGroupAdd]);
+
+  // 壁纸层窗口完全不参与交互（系统 SHELLDLL_DefView 会吞掉点击），只保留诊断滴答
+  if (!active) return null;
 
   return (
     <div
@@ -314,23 +543,27 @@ export function ContainerPage() {
       }}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
       onContextMenu={(e) => {
         if (e.target === e.currentTarget) onContextMenu(e);
       }}
     >
-      {/* 小组件层（默认合并进容器；空白区事件穿透，不影响图标框选/拖拽）。
-          浮层模式开启时隐藏——组件由 widgets-0 浮层窗口渲染 */}
-      {!aboveIcons && <WidgetsLayer />}
+      {/* 组件层不再合并进容器：容器位于桌面图标层之下，点击被图标层吞掉，
+          组件只能在 widgets-0 浮层窗口渲染（见 widgets_layer.rs 注释） */}
 
-      {items.map((item) => {
-        const isDragged = dragRef.current?.path === item.path;
-        const pos = isDragged && dragPos ? dragPos : posOf(item);
+      {visibleItems.map((item) => {
+        const isDragged = draggingPath === item.path;
+        const pos = posOf(item);
         const isSel = selected.has(item.path);
         return (
           <div
             key={item.path}
-            className={`${styles.item} ${isSel ? styles.selected : ""}`}
-            style={{ left: pos.x, top: pos.y, width: DRAG.cellW, height: DRAG.cellH }}
+            ref={isDragged ? dragElRef : undefined}
+            data-hit-region=""
+            className={`${styles.item} ${isSel ? styles.selected : ""}${
+              isDragged ? ` ${styles.dragging}` : ""
+            }`}
+            style={{ left: pos.x, top: pos.y, width: params.cellW, height: params.cellH }}
             onPointerDown={(e) => onPointerDown(e, item)}
             onContextMenu={(e) => onContextMenu(e, item)}
             onDoubleClick={() => onDoubleClick(item)}
@@ -350,20 +583,36 @@ export function ContainerPage() {
         );
       })}
 
-      {band && (
+      {/* 吸附落点预览：拖动时提示将要对齐到的格子（位置由 rAF 直写 transform） */}
+      {draggingPath && (
         <div
-          className={styles.band}
-          style={{
-            left: Math.min(band.x0, band.x1),
-            top: Math.min(band.y0, band.y1),
-            width: Math.abs(band.x1 - band.x0),
-            height: Math.abs(band.y1 - band.y0),
-          }}
+          ref={slotElRef}
+          className={styles.slot}
+          style={{ width: params.cellW, height: params.cellH }}
         />
       )}
 
+      {/* 框选矩形常驻，显示/几何由 rAF 直写，避免每帧重渲染图标列表 */}
+      <div ref={bandElRef} className={styles.band} style={{ display: "none" }} />
+
       {menu && (
-        <div className={styles.menu} style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()}>
+        <>
+          {/* 浮层窗口只在命中区内收鼠标，菜单展开时用全屏遮罩承接外部点击 */}
+          <div
+            className={styles.backdrop}
+            data-hit-region=""
+            onPointerDown={clearMenu}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              clearMenu();
+            }}
+          />
+          <div
+            className={styles.menu}
+            data-hit-region=""
+            style={{ left: menu.x, top: menu.y }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
           {menu.path && (
             <>
               <button className={styles.menuItem} onClick={() => { void containerOpenItem(menu.path!); clearMenu(); }}>
@@ -374,9 +623,18 @@ export function ContainerPage() {
               </button>
               <button
                 className={styles.menuItem}
+                onClick={() => {
+                  useDock.getState().add(menu.path!);
+                  clearMenu();
+                }}
+              >
+                添加到 Dock
+              </button>
+              <button
+                className={styles.menuItem}
                 onClick={() => setGroupSubmenu((v) => !v)}
               >
-                移入分组 ▸
+                移入收纳箱 ▸
               </button>
               {groupSubmenu && (
                 <div className={styles.submenu}>
@@ -390,7 +648,7 @@ export function ContainerPage() {
                     </button>
                   ))}
                   <button className={styles.menuItem} onClick={() => void doGroupCreate()}>
-                    ＋ 新建分组…
+                    ＋ 新建收纳箱…
                   </button>
                 </div>
               )}
@@ -398,15 +656,28 @@ export function ContainerPage() {
           )}
           {!menu.path && (
             <>
+              <button className={styles.menuItem} onClick={doAutoArrange}>
+                自动排列图标
+              </button>
               <button className={styles.menuItem} onClick={() => void doGroupCreate()}>
-                新建分组…
+                新建收纳箱…
+              </button>
+              <button
+                className={styles.menuItem}
+                onClick={() => {
+                  useDock.getState().setEnabled(!dockEnabled);
+                  clearMenu();
+                }}
+              >
+                {dockEnabled ? "隐藏 Dock 栏" : "显示 Dock 栏"}
               </button>
               <button className={styles.menuItem} onClick={() => { void refresh(); clearMenu(); }}>
                 刷新
               </button>
             </>
           )}
-        </div>
+          </div>
+        </>
       )}
     </div>
   );

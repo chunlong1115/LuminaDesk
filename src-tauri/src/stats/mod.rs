@@ -106,8 +106,11 @@ fn raw_cpu_times() -> Option<CpuTimes> {
     use windows::Win32::Foundation::FILETIME;
     use windows::Win32::System::Threading::GetSystemTimes;
 
-    let (mut idle, mut kernel, mut user) =
-        (FILETIME::default(), FILETIME::default(), FILETIME::default());
+    let (mut idle, mut kernel, mut user) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
     unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)).ok()? };
     let ticks = |ft: FILETIME| (u64::from(ft.dwHighDateTime) << 32) | u64::from(ft.dwLowDateTime);
     let idle = ticks(idle);
@@ -209,7 +212,10 @@ mod tests {
             busy: u64::MAX - 50,
             idle: u64::MAX - 100,
         };
-        let cur = CpuTimes { busy: 50, idle: 100 };
+        let cur = CpuTimes {
+            busy: 50,
+            idle: 100,
+        };
         let p = cpu_percent_delta(prev, cur);
         assert!(p.is_finite() && (0.0..=100.0).contains(&p));
         // d_busy=101, d_idle=201 → 101/302*100 ≈ 33.44

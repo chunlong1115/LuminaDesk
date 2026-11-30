@@ -3,6 +3,7 @@
 //! 非组件区返回 HTTRANSPARENT 透传给下层窗口（桌面图标），组件区正常接收。
 //! 窗口子类化在 widgets_layer（Win32 密集，与 host/attach 同约定不做单测）。
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::RwLock;
 
 /// 可点击矩形区（物理像素，客户区坐标）
@@ -23,6 +24,21 @@ impl HitRegion {
 
 /// 共享可点击区（WM_NCHITTEST 高频读、前端布局变更低频写 → RwLock）
 static REGIONS: RwLock<Vec<HitRegion>> = RwLock::new(Vec::new());
+
+/// 拖动/缩放命中锁：置位期间整窗按客户区处理（不返回 HTTRANSPARENT），
+/// 指针越出组件矩形（拖到桌面空白处）仍由浮层窗口接收鼠标，拖动不中断。
+/// 前端 pointerdown 置位、pointerup/cancel/失焦复位。
+static HIT_LOCKED: AtomicBool = AtomicBool::new(false);
+
+/// 设置拖动命中锁（前端拖动/缩放开始/结束时调用）
+pub fn set_hit_locked(locked: bool) {
+    HIT_LOCKED.store(locked, Ordering::SeqCst);
+}
+
+/// 当前是否处于拖动命中锁（窗口过程 WM_NCHITTEST 读取）
+pub fn hit_locked() -> bool {
+    HIT_LOCKED.load(Ordering::SeqCst)
+}
 
 /// 前端上报最新可点击区（整体替换）
 pub fn set_regions(regions: Vec<HitRegion>) {
@@ -87,5 +103,15 @@ mod tests {
         assert_eq!(regions_snapshot(), vec![r(1, 2, 3, 4)]);
         set_regions(vec![]);
         assert!(regions_snapshot().is_empty());
+    }
+
+    #[test]
+    fn hit_lock_toggle() {
+        set_hit_locked(true);
+        assert!(hit_locked());
+        set_hit_locked(false);
+        assert!(!hit_locked());
+        // 默认关闭（复位后不影响后续用例）
+        assert!(!hit_locked());
     }
 }

@@ -1,0 +1,354 @@
+/* 桌面图标盒子：与组件卡片同一套无边框毛玻璃语言，标题栏常显（分组名） */
+
+.layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+/* 盒内图标拖拽期间的全屏投放层：位于盒子之下，只承接空白桌面 */
+.dropZone {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  pointer-events: auto;
+}
+
+/* 右键菜单层：盖在组件层之上，包含全屏点击遮罩 */
+.menuLayer {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+}
+
+.backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+}
+
+/* 收纳箱外观：深色毛玻璃 + 顶部高光，参考 MyDockFinder 的圆角玻璃面板 */
+.box {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  background:
+    linear-gradient(180deg, rgba(58, 63, 74, 0.62), rgba(19, 21, 26, 0.8));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    0 24px 48px rgba(0, 0, 0, 0.4),
+    0 2px 8px rgba(0, 0, 0, 0.25),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.16);
+  color: #eef2f8;
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  pointer-events: auto;
+  user-select: none;
+  overflow: hidden;
+  touch-action: none;
+  contain: layout paint style;
+  transition:
+    background 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+/* 顶部玻璃反光（不参与命中，纯装饰） */
+.box::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 46%;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.07),
+    rgba(255, 255, 255, 0)
+  );
+  pointer-events: none;
+}
+
+/* 图标拖拽悬停在盒子上：描边高亮整个可放置区域（同时覆盖锁定态样式） */
+.box.boxDragOver {
+  background: linear-gradient(180deg, rgba(52, 60, 74, 0.78), rgba(26, 30, 38, 0.86));
+  box-shadow:
+    0 0 0 1.5px rgba(90, 162, 255, 0.55),
+    0 0 22px rgba(90, 162, 255, 0.18),
+    0 18px 40px rgba(0, 0, 0, 0.38),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
+}
+
+.locked {
+  /* 锁定时仅提示：不再改变光标语义 */
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, 0.3),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  height: 34px;
+  padding: 0 10px 0 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  cursor: move;
+  touch-action: none;
+}
+
+.locked .header {
+  cursor: default;
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.count {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: rgba(238, 242, 248, 0.45);
+  font-variant-numeric: tabular-nums;
+}
+
+.lockBtn {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 10.5px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.box:hover .lockBtn {
+  opacity: 1;
+}
+
+.lockBtn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
+  grid-auto-rows: 84px;
+  align-content: start;
+  gap: 6px 4px;
+  flex: 1;
+  min-height: 0;
+  padding: 4px 10px 12px;
+  overflow-y: auto;
+}
+
+/* 窄滚动条，避免占用网格宽度 */
+.grid::-webkit-scrollbar {
+  width: 6px;
+}
+
+.grid::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* 拖拽进入网格：显示虚线投放区域 */
+.gridDragActive {
+  border-radius: 12px;
+  background: rgba(90, 162, 255, 0.07);
+  box-shadow: inset 0 0 0 1px dashed rgba(90, 162, 255, 0.3);
+}
+
+.gridDragActive .empty {
+  color: rgba(150, 195, 255, 0.85);
+}
+
+.item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 4px 2px;
+  border-radius: 9px;
+  cursor: default;
+  transition:
+    background 0.12s ease,
+    box-shadow 0.12s ease,
+    opacity 0.12s ease;
+}
+
+/* 拖拽中的图标淡出，留下虚线占位槽提示原始位置 */
+.dragging {
+  opacity: 0.3;
+  background: rgba(255, 255, 255, 0.04);
+  outline: 1px dashed rgba(255, 255, 255, 0.2);
+  outline-offset: -1px;
+}
+
+/* 原生拖拽使用的轻量幽灵图，移出视口避免影响布局；略微抬升增强抓取感 */
+.dragGhost {
+  position: fixed;
+  left: -1000px;
+  top: -1000px;
+  box-sizing: border-box;
+  margin: 0;
+  border-radius: 10px;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(52, 60, 74, 0.92), rgba(29, 33, 41, 0.94));
+  box-shadow:
+    0 0 0 1px rgba(90, 162, 255, 0.35),
+    0 16px 32px rgba(0, 0, 0, 0.42);
+  opacity: 0.96;
+  transform: rotate(2.5deg) scale(1.06);
+}
+
+/* 插入位指示：蓝色胶囊条，出现时轻微展开 */
+.dropBefore::before,
+.dropAfter::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 3px;
+  background: linear-gradient(
+    180deg,
+    rgba(150, 198, 255, 0.95),
+    #5aa2ff 45%,
+    rgba(150, 198, 255, 0.95)
+  );
+  box-shadow:
+    0 0 8px rgba(90, 162, 255, 0.85),
+    0 0 2px rgba(255, 255, 255, 0.7);
+  pointer-events: none;
+  animation: dropCue 140ms ease-out;
+}
+
+@keyframes dropCue {
+  from {
+    opacity: 0;
+    transform: scaleY(0.45);
+  }
+
+  to {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+.dropBefore::before {
+  left: -4px;
+}
+
+.dropAfter::after {
+  right: -4px;
+}
+
+.item:hover {
+  background: rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+
+.item:hover .icon,
+.item:hover .iconPlaceholder {
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.45));
+  transform: scale(1.08);
+}
+
+.icon {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  object-fit: contain;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
+  transition:
+    filter 0.12s ease,
+    transform 0.14s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.iconPlaceholder {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: rgba(238, 242, 248, 0.86);
+}
+
+.empty {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: rgba(238, 242, 248, 0.35);
+  font-size: 11.5px;
+}
+
+.resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.resize::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid rgba(255, 255, 255, 0.28);
+  border-bottom: 1.5px solid rgba(255, 255, 255, 0.28);
+  border-bottom-right-radius: 1px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.box:hover .resize::after {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .box,
+  .item {
+    transition: none;
+  }
+
+  .dropBefore::before,
+  .dropAfter::after {
+    animation: none;
+  }
+
+  .dragGhost {
+    transform: none;
+  }
+}

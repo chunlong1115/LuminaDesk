@@ -2,7 +2,7 @@
 //! 前端收到事件后重新拉取 container_list_items（前端零轮询）。
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use notify::{recommended_watcher, RecommendedWatcher, RecursiveMode, Watcher};
 use tauri::{AppHandle, Emitter};

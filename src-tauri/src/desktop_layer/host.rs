@@ -10,7 +10,7 @@ use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetParent, GetSystemMetrics,
-    GetWindowLongPtrW, SendMessageTimeoutW, GWL_EXSTYLE, SM_REMOTESESSION, SMTO_NORMAL,
+    GetWindowLongPtrW, SendMessageTimeoutW, GWL_EXSTYLE, SMTO_NORMAL, SM_REMOTESESSION,
     WS_EX_NOREDIRECTIONBITMAP,
 };
 

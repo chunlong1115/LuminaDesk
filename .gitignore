@@ -13,6 +13,9 @@ src-tauri/gen/schemas/
 # IDE / 系统
 .vscode/
 .idea/
+.claude/
+.trae/
+.screenshots/
 Thumbs.db
 .DS_Store
 

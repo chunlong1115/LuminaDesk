@@ -9,13 +9,12 @@ import {
   notesUpsert,
   onEvent,
   statsSubscribe,
-  systemSetWidgetsAboveIcons,
   todosList,
   todosRemove,
   todosUpsert,
   widgetsList,
-  widgetsModeGet,
   widgetsRemove,
+  widgetsHitLock,
   widgetsSetActive,
   widgetsUpsert,
 } from "./ipc";
@@ -61,29 +60,31 @@ describe("ipc 封装", () => {
     expect(invokeMock).toHaveBeenNthCalledWith(2, "widgets_set_active", { active: false });
   });
 
-  it("systemSetWidgetsAboveIcons 开关：透传布尔并返回结果", async () => {
-    invokeMock.mockResolvedValue(true);
-    await expect(systemSetWidgetsAboveIcons(true)).resolves.toBe(true);
-    expect(invokeMock).toHaveBeenCalledWith("system_set_widgets_above_icons", {
-      enabled: true,
-    });
-  });
-
-  it("widgetsModeGet 读取浮层模式", async () => {
-    invokeMock.mockResolvedValue(true);
-    await expect(widgetsModeGet()).resolves.toBe(true);
-    expect(invokeMock).toHaveBeenCalledWith("widgets_mode_get");
+  it("widgetsHitLock 拖动命中锁映射", async () => {
+    invokeMock.mockResolvedValue(undefined);
+    await widgetsHitLock(true);
+    await widgetsHitLock(false);
+    expect(invokeMock).toHaveBeenNthCalledWith(1, "widgets_hit_lock", { locked: true });
+    expect(invokeMock).toHaveBeenNthCalledWith(2, "widgets_hit_lock", { locked: false });
   });
 
   it("widgets 三命令映射（list/upsert/remove）", async () => {
     invokeMock.mockResolvedValue([]);
+    const config = {
+      id: "clock",
+      kind: "clock" as const,
+      x: 1,
+      y: 2,
+      w: 200,
+      h: 96,
+      collapsed: false,
+      locked: false,
+    };
     await widgetsList();
-    await widgetsUpsert({ id: "clock", kind: "clock", x: 1, y: 2 });
+    await widgetsUpsert(config);
     await widgetsRemove("clock");
     expect(invokeMock).toHaveBeenNthCalledWith(1, "widgets_list");
-    expect(invokeMock).toHaveBeenNthCalledWith(2, "widgets_upsert", {
-      config: { id: "clock", kind: "clock", x: 1, y: 2 },
-    });
+    expect(invokeMock).toHaveBeenNthCalledWith(2, "widgets_upsert", { config });
     expect(invokeMock).toHaveBeenNthCalledWith(3, "widgets_remove", { id: "clock" });
   });
 

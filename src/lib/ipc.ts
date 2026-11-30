@@ -25,6 +25,12 @@ export interface LayoutEntry {
 export interface GroupEntry {
   id: string;
   name: string;
+  /** 盒子几何（逻辑像素） */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  locked: boolean;
   item_paths: string[];
 }
 
@@ -50,6 +56,13 @@ export interface WidgetConfig {
   kind: WidgetKind;
   x: number;
   y: number;
+  /** 盒子宽高（逻辑像素；旧持久化文件由 Rust 回填默认值） */
+  w: number;
+  h: number;
+  /** 折叠为胶囊态 */
+  collapsed: boolean;
+  /** 锁定位置/尺寸（防误拖动；仍可折叠） */
+  locked: boolean;
 }
 
 /** 便签（与 Rust commands::widgets::NoteItem 对齐） */
@@ -95,6 +108,16 @@ export async function desktopMenuGet(): Promise<boolean> {
   return invoke("desktop_menu_get");
 }
 
+/** 开机自启：当前是否已按本程序路径写入 HKCU Run */
+export async function autostartGet(): Promise<boolean> {
+  return invoke("autostart_get");
+}
+
+/** 开机自启：开启/关闭（返回最终状态） */
+export async function autostartSet(enabled: boolean): Promise<boolean> {
+  return invoke("autostart_set", { enabled });
+}
+
 export async function statsSubscribe(enabled: boolean): Promise<number> {
   return invoke("stats_subscribe", { enabled });
 }
@@ -109,14 +132,9 @@ export async function widgetsSetActive(active: boolean): Promise<void> {
   return invoke("widgets_set_active", { active });
 }
 
-/** 浮层模式开关：「浮于图标之上」=true 创建 widgets-0 窗口，false 销毁回容器模式 */
-export async function systemSetWidgetsAboveIcons(enabled: boolean): Promise<boolean> {
-  return invoke("system_set_widgets_above_icons", { enabled });
-}
-
-/** 浮层模式读取（与 systemSetWidgetsAboveIcons 语义一致） */
-export async function widgetsModeGet(): Promise<boolean> {
-  return invoke("widgets_mode_get");
+/** 浮层：拖动/缩放命中锁（置位期间整窗可点，指针越出组件矩形不中断拖动） */
+export async function widgetsHitLock(locked: boolean): Promise<void> {
+  return invoke("widgets_hit_lock", { locked });
 }
 
 // ---- 组件配置（widgets.json） ----
@@ -193,6 +211,84 @@ export async function containerIcon(path: string): Promise<string> {
   return invoke("container_icon", { path });
 }
 
+/** 通用目录列表：返回指定路径下的文件/文件夹（用于 Dock 文件夹堆叠预览） */
+export async function listDirectory(path: string): Promise<ContainerItem[]> {
+  return invoke("list_directory", { path });
+}
+
+/** 文件/文件夹重命名：返回新的完整路径 */
+export async function fsRename(oldPath: string, newName: string): Promise<string> {
+  return invoke("fs_rename", { oldPath, newName });
+}
+
+/** 删除文件或文件夹（永久删除） */
+export async function fsDelete(path: string): Promise<void> {
+  return invoke("fs_delete", { path });
+}
+
+/** 移动文件/文件夹到目标目录，返回新路径 */
+export async function fsMove(src: string, dstDir: string): Promise<string> {
+  return invoke("fs_move", { src, dstDir });
+}
+
+/** 批量校验路径是否存在（Dock 幽灵项自愈），返回与入参等长的布尔数组 */
+export async function fsExists(paths: string[]): Promise<boolean[]> {
+  return invoke("fs_exists", { paths });
+}
+
+/** 拥有可见窗口的运行中应用（exe 名 + AUMID 双轨匹配） */
+export interface RunningApp {
+  exe_name: string;
+  aumid: string | null;
+}
+
+/** 快捷方式/普通项的目标匹配标识 */
+export interface ShortcutTarget {
+  exe_name: string;
+  aumid: string | null;
+}
+
+/** 拥有可见窗口的进程 + AUMID 集合（双轨匹配） */
+export async function runningWindowApps(): Promise<RunningApp[]> {
+  return invoke("running_window_apps");
+}
+
+/** 快捷方式目标 exe 名 + AUMID（双轨匹配） */
+export async function shortcutTargetName(path: string): Promise<ShortcutTarget> {
+  return invoke("shortcut_target_name", { path });
+}
+
+/** 某个应用的可见顶层窗口（Dock 悬停预览） */
+export interface WindowInfo {
+  hwnd: number;
+  title: string;
+}
+
+/** 窗口缩略图（base64 PNG） */
+export interface WindowThumb {
+  width: number;
+  height: number;
+  png: string;
+}
+
+/** 指定应用（exe 名或 AUMID）的可见窗口列表（最前优先） */
+export async function windowList(
+  exeName: string,
+  aumid: string | null,
+): Promise<WindowInfo[]> {
+  return invoke("window_list", { exeName, aumid });
+}
+
+/** 窗口缩略图（base64 PNG）；窗口失效或抓取失败返回 null */
+export async function windowThumbnail(hwnd: number): Promise<WindowThumb | null> {
+  return invoke("window_thumbnail", { hwnd });
+}
+
+/** 激活（前置）指定窗口，最小化会先还原 */
+export async function activateWindow(hwnd: number): Promise<void> {
+  return invoke("activate_window", { hwnd });
+}
+
 export async function groupList(): Promise<GroupEntry[]> {
   return invoke("group_list");
 }
@@ -201,12 +297,29 @@ export async function groupCreate(name: string): Promise<GroupEntry[]> {
   return invoke("group_create", { name });
 }
 
-export async function groupAddItem(groupId: string, path: string): Promise<void> {
+export async function groupUpdate(group: GroupEntry): Promise<GroupEntry[]> {
+  return invoke("group_update", { group });
+}
+
+export async function groupRemove(id: string): Promise<GroupEntry[]> {
+  return invoke("group_remove", { id });
+}
+
+export async function groupAddItem(groupId: string, path: string): Promise<GroupEntry[]> {
   return invoke("group_add_item", { groupId, path });
 }
 
-export async function groupRemoveItem(groupId: string, path: string): Promise<void> {
+export async function groupRemoveItem(groupId: string, path: string): Promise<GroupEntry[]> {
   return invoke("group_remove_item", { groupId, path });
+}
+
+/** 是否已接管桌面（隐藏系统图标） */
+export async function desktopIconsGet(): Promise<boolean> {
+  return invoke("desktop_icons_get");
+}
+
+export async function desktopIconsSet(hidden: boolean): Promise<boolean> {
+  return invoke("desktop_icons_set", { hidden });
 }
 
 // ---- 事件 ----
@@ -217,8 +330,9 @@ export const EVENTS = {
   displayChanged: "lumina://display-changed",
   fsChanged: "lumina://fs-changed",
   containersChanged: "lumina://containers-changed",
+  groupsChanged: "lumina://groups-changed",
+  desktopIconsChanged: "lumina://desktop-icons-changed",
   widgetsChanged: "lumina://widgets-changed",
-  widgetsModeChanged: "lumina://widgets-mode-changed",
   reattachLimit: "lumina://reattach-limit",
   desktopMenuClick: "lumina://desktop-menu-click",
 } as const;

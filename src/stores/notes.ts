@@ -7,8 +7,8 @@ export type { NoteItem };
 export const MIN_NOTE_W = 160;
 export const MIN_NOTE_H = 120;
 
-/** 新便签默认原点（容器逻辑坐标；后续组件管理页可配） */
-export const NOTES_ORIGIN = { x: 1020, y: 340 };
+/** 新便签默认原点（浮层逻辑坐标；后续组件管理页可配） */
+export const NOTES_ORIGIN = { x: 1300, y: 340 };
 
 /** 缩放钳位纯函数：向下取整并兜住下限 */
 export function clampNoteSize(w: number, h: number): { w: number; h: number } {

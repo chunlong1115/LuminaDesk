@@ -7,14 +7,13 @@
 //! - 开关持久化到 settings.json（persistence::models::Settings.desktop_menu_enabled）
 //! - 风险标注：全局钩子对安全软件可见；阶段 5 签名后复验
 
-use std::sync::mpsc::{Receiver, Sender};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetClassNameW, GetMessageW, GetParent, GetWindowRect, SetWindowsHookExW,
-    UnhookWindowsHookEx, WindowFromPoint, HHOOK, MSG, MSLLHOOKSTRUCT, WH_MOUSE_LL,
-    WM_RBUTTONDOWN,
+    UnhookWindowsHookEx, WindowFromPoint, HHOOK, MSG, MSLLHOOKSTRUCT, WH_MOUSE_LL, WM_RBUTTONDOWN,
 };
 
 use crate::events::DESKTOP_MENU_CLICK;
@@ -61,7 +60,10 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
     if code >= 0 && wparam.0 as u32 == WM_RBUTTONDOWN {
         unsafe {
             let data = &*(lparam.0 as *const MSLLHOOKSTRUCT);
-            let pt = POINT { x: data.pt.x, y: data.pt.y };
+            let pt = POINT {
+                x: data.pt.x,
+                y: data.pt.y,
+            };
             let target = WindowFromPoint(pt);
             if is_desktop_click(target) {
                 // 转成容器窗口局部坐标（事件只发坐标，前端自行画菜单）
@@ -112,7 +114,7 @@ fn hook_loop(rx: Receiver<HookCmd>) {
                 unsafe {
                     let mut msg = MSG::default();
                     if GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                        windows::Win32::UI::WindowsAndMessaging::TranslateMessage(&msg);
+                        let _ = windows::Win32::UI::WindowsAndMessaging::TranslateMessage(&msg);
                         windows::Win32::UI::WindowsAndMessaging::DispatchMessageW(&msg);
                     }
                 }
@@ -168,8 +170,7 @@ fn hook_loop(rx: Receiver<HookCmd>) {
 }
 
 /// 全局命令通道（lib.rs 命令通过 send 控制钩子）
-static HOOK_TX: std::sync::OnceLock<std::sync::Mutex<Sender<HookCmd>>> =
-    std::sync::OnceLock::new();
+static HOOK_TX: std::sync::OnceLock<std::sync::Mutex<Sender<HookCmd>>> = std::sync::OnceLock::new();
 
 /// 启动钩子线程（安装 LL 钩子 + 消息泵）
 pub fn init(app: tauri::AppHandle) {

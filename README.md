@@ -1,14 +1,28 @@
-# LuminaDesk（内部代号 LMDesk）
+# LuminaDesk
 
-Windows 11 x64 桌面美化与效率软件：桌面容器（壁纸层、图标之下）、小组件、文件整理（**默认不移动用户原始文件**）、低资源占用。
+Windows 11 x64 桌面美化与效率工具：把桌面图标、文件夹与小组件收进壁纸层，配一个 macOS 风格 Dock，**不移动、不改写你的原始文件**。
 
-当前处于 **阶段 3**：五组件（时钟/日期/CPU·内存/便签/待办）、浮层穿透模式、组件管理器已完成开发，整体 E2E 验收进行中。
+> 桌面层直接挂在 WorkerW 壁纸层（桌面图标之下）；窗口异常退出后会在下次启动自动重绘壁纸、恢复系统图标，不留残影。
 
-## 技术栈
+## 功能
 
-- Rust + Tauri 2（desktop layer 自研：WorkerW 挂载 + 看门狗 + 事件驱动重挂）
-- React 18 + TypeScript（strict）+ Vite + zustand + CSS Modules
-- 持久化：JSON 原子写入（.tmp→rename，.bak 回退）；无 SQLite、无 tokio、无组件库
+- **桌面容器**：接管桌面图标区域，图标网格自动排布、拖拽排序、框选；文件夹双击展开为虚拟滚动面板（支持拖入移动、重命名等文件操作）。
+- **分组盒子**：把常用文件/文件夹收纳成桌面上的盒子，支持锁定、缩放与拖入拖出。
+- **Dock**：底部玻璃 Dock，磁吸放大、拖拽排序、自动隐藏；悬停运行中的应用直接预览窗口缩略图，文件夹悬停预览内容。
+- **小组件**：时钟、日期、CPU/内存、便签、待办五件套；浮层按组件矩形精确穿透，不挡桌面点击，可折叠为胶囊。
+- **系统集成**：托盘菜单（打开控制台 / 重新挂载 / 修复桌面残影 / 打开日志目录）、开机自启开关、桌面右键菜单替换。
+- **自愈**：崩溃/强杀后启动时自动恢复桌面图标并重绘壁纸；Dock 中已删除的固定项自动清理（离线磁盘不会被误删）。
+
+## 系统要求
+
+- Windows 11（x64）。Windows 10 未做完整验证。
+- WebView2 运行时（Win11 自带；Win10 缺失时安装包会自动引导安装）。
+
+## 安装（普通用户）
+
+从 [Releases](https://github.com/chunlong1115/LuminaDesk/releases) 下载 `LuminaDesk_x.x.x_x64-setup.exe`，双击安装即可。安装完成后从开始菜单或托盘启动。
+
+> 首次运行会接管桌面图标层。可在控制台「桌面」设置中随时关闭接管，恢复系统原桌面。
 
 ## 开发
 
@@ -18,31 +32,49 @@ pnpm tauri dev      # 开发（控制窗口 + 托盘）
 pnpm test           # 前端 vitest
 pnpm typecheck      # TypeScript 类型检查
 pnpm lint           # ESLint
-cargo test          # Rust 单测（src-tauri 下）
+cargo test          # Rust 单测（在 src-tauri 下执行）
+```
+
+打安装包（输出在 `src-tauri/target/release/bundle/nsis/`）：
+
+```bash
+pnpm tauri build
 ```
 
 ## 目录结构
 
 | 路径 | 说明 |
 |---|---|
-| `src/` | React 前端：容器/浮层/控制台三个窗口视图，组件与 zustand store |
-| `src-tauri/src/desktop_layer/` | WorkerW 挂载、几何、看门狗、重挂 |
-| `src-tauri/src/widgets_layer.rs` | 浮层窗口与 `WM_NCHITTEST` 穿透 |
-| `src-tauri/src/commands/` | 容器与组件配置 IPC 命令 |
-| `src-tauri/src/persistence/` | JSON 原子写与损坏回退 |
-| `docs/spike/` | 阶段 0–3 的实测报告、方案与验收清单（项目权威上下文） |
-| `scripts/` | 阶段 2 回归脚本（点击免激活 / Win+D / 防节流遮挡） |
+| `src/windows/` | 三个窗口视图：容器（桌面层）、浮层（组件）、控制台 |
+| `src/components/dock/` | Dock、文件夹预览、窗口预览 |
+| `src/components/widgets/` | 五类小组件与组件盒子 |
+| `src/lib/` | 纯函数库（布局、吸附、虚拟滚动、路径重映射、菜单定位等）及单测 |
+| `src/stores/` | zustand：dock、groups、widgets、notes、settings |
+| `src-tauri/src/desktop_layer/` | WorkerW 挂载、几何、看门狗、事件驱动重挂 |
+| `src-tauri/src/widgets_layer.rs` | 浮层窗口与 `WM_NCHITTEST` 精确穿透 |
+| `src-tauri/src/commands/` | 文件/图标/窗口/组件/分组等 IPC 命令 |
+| `src-tauri/src/utils/` | 命中测试、壁纸自愈（含可注入后端的集成测试） |
+| `src-tauri/src/session.rs` | 异常退出标记（区分正常退出与崩溃） |
+| `src-tauri/src/autostart.rs` | 开机自启（HKCU Run） |
+| `src-tauri/tests/` | 托盘菜单、壁纸自愈等集成测试 |
+| `docs/spike/` | 阶段 0–3 实测报告、方案与验收清单（项目权威上下文） |
+| `scripts/` | 回归脚本（点击免激活 / Win+D / 防节流遮挡） |
 
 ## 回归脚本
 
 PowerShell 5.1 脚本，全部 **ASCII-only**（PS 5.1 会按 GBK 解析无 BOM UTF-8，中文注释可能吞换行）；坐标均为物理像素，脚本内部自行提升 DPI awareness。
 
 ```powershell
-# 阶段 2 回归
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\s3-noactivate.ps1
 ```
 
 详细场景与预期结果见 [`docs/spike/2026-11-03-phase3-e2e-checklist.md`](docs/spike/2026-11-03-phase3-e2e-checklist.md)。
+
+## 已知限制
+
+- 仅适配 Windows 11 x64 单屏；多显示器/缩放混合场景尚未完整验证。
+- 桌面层依赖 Explorer 的 WorkerW；Explorer 重启后由看门狗自动重挂。
+- 窗口预览不覆盖部分 UWP/商店应用（按 exe 名与 AUMID 匹配，仍有遗漏）。
 
 ## 文档
 

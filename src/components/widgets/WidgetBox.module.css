@@ -1,0 +1,136 @@
+/* MyDockFinder / macOS 风格无边框毛玻璃卡片：大圆角、无描边、极简悬停操作 */
+
+.box {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  border: none;
+  background: linear-gradient(180deg, rgba(40, 42, 47, 0.58), rgba(23, 24, 27, 0.7));
+  box-shadow:
+    0 12px 30px rgba(0, 0, 0, 0.28),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.1);
+  color: #eef2f8;
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  pointer-events: auto;
+  user-select: none;
+  overflow: hidden;
+  touch-action: none;
+  /* 限制样式/布局/绘制的重算范围：拖动或数据刷新只影响本卡片 */
+  contain: layout paint style;
+}
+
+/* 折叠胶囊：细长药丸 */
+.collapsedBox {
+  border-radius: 21px;
+}
+
+.capsule {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  padding: 0 12px;
+}
+
+.capsuleIcon {
+  display: flex;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.capsuleTitle {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.capsuleChevron {
+  flex: 0 0 auto;
+  color: rgba(255, 255, 255, 0.35);
+}
+
+/* 悬停右上角操作（默认隐形，避免任何常驻边框/标题栏） */
+.chrome {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  z-index: 3;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.box:hover .chrome,
+.chrome:focus-within {
+  opacity: 1;
+}
+
+.chromeBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.82);
+  cursor: pointer;
+}
+
+.chromeBtn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  /* 顶部留 22px 给悬停操作，不与内容重叠 */
+  padding: 22px 14px 12px;
+  overflow: hidden;
+}
+
+.contentCenter {
+  align-items: center;
+  justify-content: center;
+  padding: 0 14px;
+}
+
+/* 右下角缩放把手：默认隐形，悬浮显现 */
+.resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.resize::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid rgba(255, 255, 255, 0.28);
+  border-bottom: 1.5px solid rgba(255, 255, 255, 0.28);
+  border-bottom-right-radius: 1px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.box:hover .resize::after {
+  opacity: 1;
+}

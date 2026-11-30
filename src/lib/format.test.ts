@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { clampPct, formatClock, formatDate, formatMb, msToNextSecond } from "./format";
+import {
+  clampPct,
+  formatClockHms,
+  formatDate,
+  formatMb,
+  msToNextSecond,
+} from "./format";
 
 describe("clampPct 钳位 0..=100", () => {
   it("越界钳位", () => {
@@ -27,13 +33,13 @@ describe("formatMb 内存格式化", () => {
   });
 });
 
-describe("formatClock 补零", () => {
+describe("formatClockHms 补零", () => {
   it("个位时分秒补零", () => {
-    expect(formatClock(new Date(2026, 0, 1, 8, 5, 9))).toBe("08:05:09");
+    expect(formatClockHms(new Date(2026, 0, 1, 8, 5, 9))).toBe("08:05:09");
   });
 
   it("双位不补", () => {
-    expect(formatClock(new Date(2026, 0, 1, 23, 59, 58))).toBe("23:59:58");
+    expect(formatClockHms(new Date(2026, 0, 1, 23, 59, 58))).toBe("23:59:58");
   });
 });
 
@@ -42,7 +48,7 @@ describe("msToNextSecond 秒沿对齐", () => {
     expect(msToNextSecond(new Date(2026, 0, 1, 0, 0, 0, 250))).toBe(750);
   });
 
-  it("毫秒 0 → 1000（刚过整秒，等满下一秒）", () => {
+  it("整秒 → 1000（刚过整秒，等满下一秒）", () => {
     expect(msToNextSecond(new Date(2026, 0, 1, 0, 0, 0, 0))).toBe(1000);
   });
 

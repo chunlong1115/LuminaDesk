@@ -16,16 +16,19 @@ use tauri::{AppHandle, Manager};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, WINDOWPOS,
-    GWL_EXSTYLE, GWL_STYLE, HTTRANSPARENT, HWND_BOTTOM, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WM_KILLFOCUS, WM_NCCALCSIZE,
-    WM_NCHITTEST, WM_WINDOWPOSCHANGING, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
+    GWL_STYLE, HTTRANSPARENT, HWND_BOTTOM, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WINDOWPOS, WM_KILLFOCUS, WM_NCCALCSIZE,
+    WM_NCHITTEST, WM_STYLECHANGED, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW,
 };
 
 use crate::desktop_layer::DESKTOP_LAYER_ARGS;
 use crate::utils::dpi::physical_to_logical;
 use crate::utils::hit_test;
-use crate::window_assembly::{borderless_style, call_original, install_subclass, remove_subclass};
+use crate::window_assembly::{
+    borderless_style, call_original, install_subclass, remove_subclass, remove_system_frame,
+};
 
 /// 浮层窗口 label（v1 主显示器；多显示器拓扑属后续任务）
 pub const WIDGETS_LABEL: &str = "widgets-0";
@@ -97,6 +100,8 @@ pub fn create(app: &AppHandle) -> Result<(), String> {
     // （实测子窗 1904×1071 而非满屏）；先挂上则 NCCALCSIZE 返回 0、client=满屏，
     // 随后的 WM_SIZE 让 wry 把子窗排到整窗
     install_wnd_proc(hwnd);
+    // 去掉 Win11 系统圆角/边框：纯桌面内容不应有窗口装饰（参考 DeskBox 格子观感）
+    remove_system_frame(hwnd);
 
     unsafe {
         // 免激活（透明区穿透、组件区点击不抢焦点）+ TOOLWINDOW（不进 alt-tab/taskbar）
@@ -168,13 +173,16 @@ unsafe extern "system" fn wnd_proc(
         // client=outer=屏幕矩形。容器窗口复用同一归零策略（见 window_assembly）
         return LRESULT(0);
     } else if msg == WM_NCHITTEST {
-        // lparam = 屏幕坐标（有符号分量）→ 转客户区坐标 → 命中判定
-        let (sx, sy) = hit_test::unpack_lparam(lparam.0);
-        let mut pt = POINT { x: sx, y: sy };
-        if unsafe { ScreenToClient(hwnd, &mut pt) }.as_bool() {
-            let regions = hit_test::regions_snapshot();
-            if !hit_test::hit_at(&regions, pt.x, pt.y) {
-                return LRESULT(HTTRANSPARENT as isize); // 非组件区 → 透传给下层
+        // 拖动/缩放期间整窗可点：否则指针越出组件矩形即透传，拖动中断
+        if !hit_test::hit_locked() {
+            // lparam = 屏幕坐标（有符号分量）→ 转客户区坐标 → 命中判定
+            let (sx, sy) = hit_test::unpack_lparam(lparam.0);
+            let mut pt = POINT { x: sx, y: sy };
+            if unsafe { ScreenToClient(hwnd, &mut pt) }.as_bool() {
+                let regions = hit_test::regions_snapshot();
+                if !hit_test::hit_at(&regions, pt.x, pt.y) {
+                    return LRESULT(HTTRANSPARENT as isize); // 非组件区 → 透传给下层
+                }
             }
         }
     } else if msg == WM_WINDOWPOSCHANGING {
@@ -183,6 +191,16 @@ unsafe extern "system" fn wnd_proc(
         if force_bottom_on_change(wp.flags.0, wp.hwndInsertAfter.0 as isize) {
             wp.hwndInsertAfter = HWND_BOTTOM;
         }
+    } else if msg == WM_STYLECHANGING && wparam.0 != 0 {
+        // 与容器窗口同一防御：tao 在 show/重排时会把 WS_CAPTION 等框架位加回来，
+        // Win11 据此沿全屏浮层画一圈边框；写入前先剥掉
+        let ss = lparam.0 as *mut STYLESTRUCT;
+        if !ss.is_null() {
+            (*ss).styleNew = borderless_style((*ss).styleNew);
+        }
+    } else if msg == WM_STYLECHANGED {
+        // 样式已变更：DWM 可能恢复默认边框装饰，立即再清一次
+        remove_system_frame(hwnd);
     } else if msg == WM_KILLFOCUS {
         // 输入结束 → 恢复免激活 + 防御性置底（双保险）：set_active(true) 取焦后
         // 已立即置底，此处兜底防任何外因抬窗后霸顶——窗口霸顶时透明区点击
@@ -191,6 +209,8 @@ unsafe extern "system" fn wnd_proc(
         unsafe {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex | WS_EX_NOACTIVATE.0) as isize);
+            // 失焦后再压一次 DWM 装饰：激活期间可能被系统重绘出强调色边框
+            remove_system_frame(hwnd);
             let _ = SetWindowPos(
                 hwnd,
                 Some(HWND_BOTTOM),
@@ -219,6 +239,9 @@ pub fn set_active(hwnd: HWND, active: bool) {
             // 激活 → 前台 + 焦点（WM_SETFOCUS → wry 子类化 MoveFocus →
             // WebView2 接管键盘）；同时抬顶，立即收回
             let _ = SetForegroundWindow(hwnd);
+            // 激活后重刷 DWM 属性：Win11 会为前台窗口画强调色边框，全屏浮层
+            // 激活时即表现为沿屏幕四边的一圈「大边框」，必须再次压掉
+            remove_system_frame(hwnd);
             let _ = SetWindowPos(
                 hwnd,
                 Some(HWND_BOTTOM),
@@ -256,6 +279,9 @@ mod tests {
         assert!(!force_bottom_on_change(SWP_NOZORDER.0, 2));
         // 目标是 HWND_BOTTOM 的调整放行
         assert!(!force_bottom_on_change(0, HWND_BOTTOM.0 as isize));
-        assert!(!force_bottom_on_change(SWP_NOSIZE.0, HWND_BOTTOM.0 as isize));
+        assert!(!force_bottom_on_change(
+            SWP_NOSIZE.0,
+            HWND_BOTTOM.0 as isize
+        ));
     }
 }

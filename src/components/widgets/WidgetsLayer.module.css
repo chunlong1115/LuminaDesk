@@ -18,23 +18,3 @@ body,
   z-index: 5;
   pointer-events: none;
 }
-
-.card {
-  position: absolute;
-  /* 宽高按外框计（含 padding/border）：cardTodo 264×320，默认盒模型会把外框
-     撑到 290×342，贴右侧的待办卡片因此超出 1536 视口 10px，触发桌面底部
-     横向滚动条（本机 125% 实测）。改为 border-box 后默认布局 1256+264=1520 贴合 */
-  box-sizing: border-box;
-  padding: 10px 12px;
-  background: rgba(16, 21, 31, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: 12px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-  pointer-events: auto;
-  user-select: none;
-}
-
-.cardTodo {
-  width: 264px;
-  height: 320px;
-}

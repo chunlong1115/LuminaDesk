@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { dropEntries, gridPosOf, resolvePos, snapPos, type DragParams } from "./dragMath";
+import {
+  autoArrange,
+  cellKey,
+  cellOf,
+  dropEntries,
+  gridPosOf,
+  resolvePos,
+  snapPos,
+  snapToCell,
+  type DragParams,
+} from "./dragMath";
 
 const P: DragParams = {
   cellW: 104,
@@ -63,5 +73,37 @@ describe("dragMath 落点", () => {
     expect(entries[0]).toEqual({ path: "a", x: 400, y: 100 });
     // b 保持与 a 的相对偏移（原差一格）
     expect(entries[1]?.x).toBe(400 + P.cellW);
+  });
+});
+
+describe("dragMath 网格吸附", () => {
+  it("落在格子附近时对齐到该格", () => {
+    expect(cellOf({ x: 16 + 104 * 2 + 30, y: 16 + 96 * 3 - 20 }, P)).toEqual({ col: 2, row: 3 });
+    expect(snapToCell({ x: 140, y: 130 }, P, new Set())).toEqual({ x: 120, y: 112 });
+  });
+
+  it("目标格被占时选最近的空格", () => {
+    const occupied = new Set([cellKey({ col: 1, row: 0 }), cellKey({ col: 0, row: 0 })]);
+    expect(snapToCell({ x: 120, y: 16 }, P, occupied)).toEqual({
+      x: 16 + 104,
+      y: 16 + 96,
+    });
+  });
+
+  it("列数边界内夹取，不会甩出视口", () => {
+    const p: DragParams = { ...P, cols: 3 };
+    expect(snapToCell({ x: 16 + 104 * 9, y: 16 }, p, new Set())).toEqual({
+      x: 16 + 104 * 2,
+      y: 16,
+    });
+  });
+
+  it("自动排列按顺序铺格", () => {
+    const p: DragParams = { ...P, cols: 2 };
+    expect(autoArrange(["a", "b", "c"], p)).toEqual([
+      { path: "a", x: 16, y: 16 },
+      { path: "b", x: 120, y: 16 },
+      { path: "c", x: 16, y: 112 },
+    ]);
   });
 });

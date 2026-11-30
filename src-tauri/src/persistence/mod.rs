@@ -50,7 +50,9 @@ pub fn atomic_write<P: AsRef<Path>, T: Serialize>(path: P, value: &T) -> Result<
 /// 读取：主文件损坏时自动回退 .bak；两者皆失败返回 None（调用方用默认值）。
 pub fn load_with_fallback<P: AsRef<Path>, T: DeserializeOwned>(path: P) -> Option<T> {
     let path = path.as_ref();
-    match fs::read(path).and_then(|bytes| serde_json::from_slice(&bytes).map_err(std::io::Error::other)) {
+    match fs::read(path)
+        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(std::io::Error::other))
+    {
         Ok(v) => Some(v),
         Err(_) => {
             let bak = bak_path(path);
@@ -118,7 +120,10 @@ mod tests {
         atomic_write(&p, &serde_json::json!({"ok": true})).unwrap();
         atomic_write(&p, &serde_json::json!({"ok": "second"})).unwrap();
         // 主文件写入垃圾字节
-        std::fs::File::create(&p).unwrap().write_all(b"{{{garbage").unwrap();
+        std::fs::File::create(&p)
+            .unwrap()
+            .write_all(b"{{{garbage")
+            .unwrap();
         let v: serde_json::Value = load_with_fallback(&p).unwrap();
         // 回退到 .bak（第一次写入的内容）
         assert_eq!(v["ok"], true);

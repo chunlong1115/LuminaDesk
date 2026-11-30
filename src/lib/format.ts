@@ -12,13 +12,13 @@ export function formatMb(mb: number): string {
   return `${Math.round(mb)} MB`;
 }
 
-/** HH:MM:SS（补零） */
-export function formatClock(d: Date): string {
+/** HH:MM:SS（补零，翻页时钟展示用） */
+export function formatClockHms(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
-/** 距下一秒整点边界的毫秒数（时钟组件对齐秒沿的定时锚点） */
+/** 距下一秒整点边界的毫秒数（翻页时钟对齐秒沿的定时锚点） */
 export function msToNextSecond(d: Date): number {
   return 1000 - d.getMilliseconds();
 }

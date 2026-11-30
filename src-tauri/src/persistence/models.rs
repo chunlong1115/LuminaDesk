@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     /// 桌面层开关（false = 贴底普通窗口降级）
     pub desktop_layer_enabled: bool,
-    /// 小组件默认合并进容器窗口（省内存）；false = 浮于图标之上独立层
-    pub widgets_in_container: bool,
+    // 说明：widgets_in_container（组件合并进容器）已移除——容器位于图标层之下
+    // 无法接收点击；旧 settings.json 中的该字段由 serde 忽略
     /// 容器不透明度 0.0-1.0
     pub container_opacity: f64,
     /// 主题（v1 仅 dark）

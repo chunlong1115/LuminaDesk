@@ -18,13 +18,16 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOZORDER, WM_NCCALCSIZE,
+    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, STYLESTRUCT,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, WM_NCCALCSIZE, WM_STYLECHANGED,
+    WM_STYLECHANGING, WS_EX_NOACTIVATE,
 };
 
 use crate::events::LAYER_CHANGED;
 use crate::utils::dpi::physical_to_logical;
-use crate::window_assembly::{borderless_style, call_original, install_subclass};
+use crate::window_assembly::{
+    borderless_style, call_original, install_subclass, remove_system_frame, sanitize_frame,
+};
 
 pub use attach::{from_isize, to_isize};
 
@@ -72,10 +75,18 @@ pub fn container_hwnd(app: &AppHandle) -> Option<HWND> {
 ///（Tauri 2 单一共享 WebView2 环境按首个窗口参数初始化——spike 0x8007139F 根因）。
 pub const DESKTOP_LAYER_ARGS: &str = "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion";
 
-/// 容器默认物理几何：主显示器原点 + 偏移，560×460（v1 固定值；
-/// 布局持久化接入后改读存储）。建窗与 attach 必须共用同一组常量
-pub const CONTAINER_OFFSET: (i32, i32) = (40, 40);
-pub const CONTAINER_SIZE: (i32, i32) = (560, 460);
+/// 容器物理几何：与浮层一致，覆盖主显示器（全屏桌面层）。
+/// 阶段 3 合并模式直接渲染 WidgetsLayer，组件坐标是桌面全局逻辑像素
+/// （默认 x≈1200），容器若仍是 560×460 面板则组件全部落在视口外。
+/// v1 单显示器；多显示器拓扑属后续任务。建窗与 attach 共用同一来源（主显示器）。
+fn primary_monitor_rect(app: &AppHandle) -> Option<((i32, i32), (i32, i32))> {
+    // 与 attach::attach 内 MonitorFromPoint(0,0) 同一基准
+    let m = app.monitor_from_point(0.0, 0.0).ok().flatten()?;
+    Some((
+        (m.position().x, m.position().y),
+        (m.size().width as i32, m.size().height as i32),
+    ))
+}
 
 /// 创建容器窗口（visible:false 创建、挂载后 Show，避免闪烁）。
 /// 建窗即按目标屏幕逻辑几何落地（position+inner_size，同浮层）：visible(false)+
@@ -92,35 +103,28 @@ pub fn create_container_window(app: &AppHandle, label: &str) -> Option<WebviewWi
     // 主显示器物理原点与缩放因子（与 attach 的 MonitorFromPoint(0,0) 同一基准）
     let monitor = app.monitor_from_point(0.0, 0.0).ok().flatten();
     let scale = monitor.as_ref().map(|m| m.scale_factor()).unwrap_or(1.0);
-    let (mx, my) = monitor
-        .as_ref()
-        .map(|m| (m.position().x, m.position().y))
-        .unwrap_or((0, 0));
+    let ((mx, my), (mw, mh)) = primary_monitor_rect(app).unwrap_or(((0, 0), (0, 0)));
     // tauri 建窗参数以逻辑像素计，Monitor::position/size 为物理像素
-    let (lx, ly) = physical_to_logical((mx + CONTAINER_OFFSET.0, my + CONTAINER_OFFSET.1), scale);
-    let (lw, lh) = physical_to_logical(CONTAINER_SIZE, scale);
+    let (lx, ly) = physical_to_logical((mx, my), scale);
+    let (lw, lh) = physical_to_logical((mw, mh), scale);
     log::info!(
         "container window geometry: monitor physical=({mx},{my}) scale={scale} -> logical=({lx},{ly}), size=({lw},{lh})"
     );
 
-    let w = tauri::WebviewWindowBuilder::new(
-        app,
-        label,
-        tauri::WebviewUrl::App(url.into()),
-    )
-    .title("LuminaDesk Container")
-    .position(lx, ly)
-    .inner_size(lw, lh)
-    .transparent(true)
-    .no_redirection_bitmap(true)
-    .decorations(false)
-    .skip_taskbar(true)
-    .resizable(false)
-    .visible(false)
-    .additional_browser_args(DESKTOP_LAYER_ARGS)
-    .build()
-    .map_err(|e| log::error!("container window build failed: {e}"))
-    .ok()?;
+    let w = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App(url.into()))
+        .title("LuminaDesk Container")
+        .position(lx, ly)
+        .inner_size(lw, lh)
+        .transparent(true)
+        .no_redirection_bitmap(true)
+        .decorations(false)
+        .skip_taskbar(true)
+        .resizable(false)
+        .visible(false)
+        .additional_browser_args(DESKTOP_LAYER_ARGS)
+        .build()
+        .map_err(|e| log::error!("container window build failed: {e}"))
+        .ok()?;
     let Ok(h) = w.hwnd() else {
         log::error!("container window hwnd unavailable");
         return Some(w);
@@ -130,7 +134,13 @@ pub fn create_container_window(app: &AppHandle, label: &str) -> Option<WebviewWi
     // 子类化必须先于任何重排（同浮层）：NCCALCSIZE 归零后 client=outer，
     // 后续 SetWindowPos/attach 才能让 wry 按整窗摆放 webview
     install_subclass(hwnd, container_wnd_proc);
+    // 去掉 Win11 系统圆角/边框：容器是壁纸层桌面内容，不应出现窗口装饰
+    remove_system_frame(hwnd);
     unsafe {
+        // 建窗即免激活：预挂载阶段会真实 show 让 tao 样式落定，若此时窗口可激活，
+        // 会抢走前台焦点并触发 Win11 活动窗口描边（全屏 → 桌面一圈边框）
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex | WS_EX_NOACTIVATE.0) as isize);
         // 剥标题栏/调整边框类样式位（decorations(false) 之外的兜底；
         // 该位会引出 Snap Layouts/系统菜单等系统行为，对桌面层无意义）
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
@@ -140,14 +150,37 @@ pub fn create_container_window(app: &AppHandle, label: &str) -> Option<WebviewWi
         let _ = SetWindowPos(
             hwnd,
             None,
-            mx + CONTAINER_OFFSET.0,
-            my + CONTAINER_OFFSET.1,
-            CONTAINER_SIZE.0,
-            CONTAINER_SIZE.1,
+            mx,
+            my,
+            mw,
+            mh,
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
         );
     }
     Some(w)
+}
+
+/// 预挂载：真实 show 让 tao 一次性样式落定，随后立刻重新清除框架样式/DWM 边框，
+/// 并把窗口停到屏外。tao 的 show 会按内部状态重算样式（把 WS_CAPTION 加回来），
+/// 在 Win11 上会让全屏容器沿桌面四边闪出一圈边框，必须在显示后立即收拾干净。
+pub fn prepare_pre_attach(w: &WebviewWindow) {
+    let _ = w.show();
+    if let Ok(h) = w.hwnd() {
+        let hwnd = HWND(h.0);
+        sanitize_frame(hwnd);
+        unsafe {
+            // show 可能把窗口位置按 tao 内部状态复位，这里再次明确停到屏外
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                -32000,
+                -32000,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
 }
 
 /// 容器窗口过程：WM_NCCALCSIZE 归零（client=outer，修掉 tao shadow 内缩），
@@ -160,6 +193,20 @@ unsafe extern "system" fn container_wnd_proc(
 ) -> LRESULT {
     if msg == WM_NCCALCSIZE {
         return LRESULT(0);
+    }
+    if msg == WM_STYLECHANGING && wparam.0 != 0 {
+        // 任何样式写入前先剥掉框架位：tao 在 show / 重排时会把 WS_CAPTION、
+        // 最小化/最大化按钮位加回来，Win11 会据此给全屏窗口画边框
+        let ss = lparam.0 as *mut STYLESTRUCT;
+        if !ss.is_null() {
+            (*ss).styleNew = borderless_style((*ss).styleNew);
+        }
+        return call_original(hwnd, msg, wparam, lparam);
+    }
+    if msg == WM_STYLECHANGED {
+        // 样式已变更：DWM 可能恢复默认边框装饰，立即再清一次
+        remove_system_frame(hwnd);
+        return call_original(hwnd, msg, wparam, lparam);
     }
     call_original(hwnd, msg, wparam, lparam)
 }
@@ -204,19 +251,16 @@ pub fn attach_container(app: &AppHandle, why: &str) -> Result<String, String> {
     }
     .ok_or("host window not found")?;
     let container = container_hwnd(app).ok_or("container window not found")?;
-    // v1：与建窗共用同一默认物理几何（布局持久化接入后改读存储）
-    attach::attach(
-        container,
-        host,
-        topo,
-        CONTAINER_OFFSET.0,
-        CONTAINER_OFFSET.1,
-        CONTAINER_SIZE.0,
-        CONTAINER_SIZE.1,
-    )?;
+    // 与建窗共用主显示器物理矩形；attach 内部以 rcMonitor − 宿主矩形换算子窗坐标，
+    // 故偏移传 (0,0) 即让容器覆盖整个显示器
+    let (_, (mw, mh)) = primary_monitor_rect(app).ok_or("primary monitor not found")?;
+    attach::attach(container, host, topo, 0, 0, mw, mh)?;
     HOST_HWND.store(to_isize(host), Ordering::SeqCst);
     ATTACHED.store(true, Ordering::SeqCst);
-    log::info!("attach ok ({why}) topo={topo:?} host=0x{:X}", to_isize(host));
+    log::info!(
+        "attach ok ({why}) topo={topo:?} host=0x{:X}",
+        to_isize(host)
+    );
     let _ = app.emit(
         LAYER_CHANGED,
         serde_json::json!({ "attached": true, "topology": format!("{topo:?}") }),

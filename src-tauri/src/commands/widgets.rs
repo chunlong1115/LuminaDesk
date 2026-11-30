@@ -10,13 +10,29 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::persistence::{atomic_write, load_with_fallback};
 
-/// 组件配置（kind 与前端 WidgetKind 对齐；x/y 为容器逻辑坐标）
+/// 盒子尺寸上下限（逻辑像素；与前端 lib/widgetLayout.ts 对齐）
+pub const MIN_WIDGET_W: i32 = 160;
+pub const MIN_WIDGET_H: i32 = 96;
+pub const MAX_WIDGET_SIZE: i32 = 4000;
+
+/// 组件配置（kind 与前端 WidgetKind 对齐；x/y/w/h 为浮层逻辑坐标/尺寸）
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WidgetConfig {
     pub id: String,
     pub kind: String,
     pub x: i32,
     pub y: i32,
+    /// 盒子宽高（旧 widgets.json 无此字段 → serde 补 0，加载时按 kind 回填默认）
+    #[serde(default)]
+    pub w: i32,
+    #[serde(default)]
+    pub h: i32,
+    /// 折叠为胶囊态
+    #[serde(default)]
+    pub collapsed: bool,
+    /// 锁定位置/尺寸（防误拖动；仍可折叠）
+    #[serde(default)]
+    pub locked: bool,
 }
 
 /// 便签（w/h 为逻辑尺寸，缩放范围由前端 clampNoteSize 钳制）
@@ -52,21 +68,39 @@ pub const WIDGETS_CHANGED: &str = "lumina://widgets-changed";
 /// 合法组件类型（与前端 WidgetKind 对齐）
 pub const VALID_KINDS: [&str; 5] = ["clock", "date", "cpuMem", "notes", "todo"];
 
+/// 各类型默认盒子尺寸（逻辑像素；与前端 defaultWidgetSize 对齐）
+pub(crate) fn default_size(kind: &str) -> (i32, i32) {
+    match kind {
+        "clock" => (200, 96),
+        "date" => (220, 96),
+        "cpuMem" => (240, 160),
+        "notes" => (300, 240),
+        _ => (280, 360), // todo 及未知类型兜底
+    }
+}
+
 /// 默认五组件布局（与前端 DEFAULT_WIDGETS 对齐；文件缺失时回退）
 pub(crate) fn default_widgets() -> Vec<WidgetConfig> {
     [
-        ("clock", 1200, 28),
-        ("date", 1200, 106),
-        ("cpuMem", 1200, 170),
-        ("notes", 1020, 340),
-        ("todo", 1256, 340),
+        ("clock", 1696, 24),
+        ("date", 1676, 128),
+        ("cpuMem", 1656, 232),
+        ("notes", 1300, 340),
+        ("todo", 1616, 400),
     ]
     .into_iter()
-    .map(|(kind, x, y)| WidgetConfig {
-        id: kind.to_string(),
-        kind: kind.to_string(),
-        x,
-        y,
+    .map(|(kind, x, y)| {
+        let (w, h) = default_size(kind);
+        WidgetConfig {
+            id: kind.to_string(),
+            kind: kind.to_string(),
+            x,
+            y,
+            w,
+            h,
+            collapsed: false,
+            locked: false,
+        }
     })
     .collect()
 }
@@ -136,12 +170,38 @@ pub(crate) fn save_store_at(path: &Path, store: &WidgetStore) -> Result<(), Stri
     atomic_write(path, store).map_err(|e| e.to_string())
 }
 
-/// 文件缺失/损坏 → 默认五组件 + 空便签/待办（组件配置的语义默认）
+/// 旧配置尺寸回填（w/h 缺失为 0）+ 上下限钳位
+pub(crate) fn normalize_widget(mut cfg: WidgetConfig) -> WidgetConfig {
+    let (dw, dh) = default_size(&cfg.kind);
+    if cfg.w <= 0 {
+        cfg.w = dw;
+    }
+    if cfg.h <= 0 {
+        cfg.h = dh;
+    }
+    cfg.w = cfg.w.clamp(MIN_WIDGET_W, MAX_WIDGET_SIZE);
+    cfg.h = cfg.h.clamp(MIN_WIDGET_H, MAX_WIDGET_SIZE);
+    cfg
+}
+
+/// 文件缺失/损坏 → 默认五组件 + 空便签/待办（组件配置的语义默认）。
+/// 旧版（无 w/h，格子改版前）布局整体迁移到新默认布局：旧坐标/尺寸在盒子
+/// 观感下会互相重叠，一次性重置比逐个回填更干净（便签/待办不受影响）。
 pub(crate) fn load_or_default(path: &Path) -> WidgetStore {
-    load_store_at(path).unwrap_or_else(|| WidgetStore {
-        widgets: default_widgets(),
-        ..Default::default()
-    })
+    load_store_at(path)
+        .map(|mut s| {
+            let legacy = s.widgets.iter().any(|w| w.w <= 0 || w.h <= 0);
+            s.widgets = if legacy {
+                default_widgets()
+            } else {
+                s.widgets.into_iter().map(normalize_widget).collect()
+            };
+            s
+        })
+        .unwrap_or_else(|| WidgetStore {
+            widgets: default_widgets(),
+            ..Default::default()
+        })
 }
 
 // ---- 组件配置命令 ----
@@ -156,6 +216,7 @@ pub fn widgets_list(app: AppHandle) -> Vec<WidgetConfig> {
 
 #[tauri::command]
 pub fn widgets_upsert(app: AppHandle, config: WidgetConfig) -> Result<Vec<WidgetConfig>, String> {
+    let config = normalize_widget(config);
     if !is_valid_kind(&config.kind) {
         return Err(format!("unknown widget kind: {}", config.kind));
     }
@@ -255,28 +316,108 @@ mod tests {
     }
 
     fn cfg(kind: &str, x: i32, y: i32) -> WidgetConfig {
-        WidgetConfig { id: kind.to_string(), kind: kind.to_string(), x, y }
+        let (w, h) = default_size(kind);
+        WidgetConfig {
+            id: kind.to_string(),
+            kind: kind.to_string(),
+            x,
+            y,
+            w,
+            h,
+            collapsed: false,
+            locked: false,
+        }
     }
 
     fn note(id: &str, text: &str) -> NoteItem {
-        NoteItem { id: id.to_string(), x: 0, y: 0, w: 160, h: 120, text: text.to_string() }
+        NoteItem {
+            id: id.to_string(),
+            x: 0,
+            y: 0,
+            w: 160,
+            h: 120,
+            text: text.to_string(),
+        }
     }
 
     fn todo(id: &str, text: &str) -> TodoItem {
-        TodoItem { id: id.to_string(), text: text.to_string(), done: false }
+        TodoItem {
+            id: id.to_string(),
+            text: text.to_string(),
+            done: false,
+        }
     }
 
     #[test]
     fn default_widgets_shape() {
         let ws = default_widgets();
         assert_eq!(ws.len(), 5);
-        assert_eq!(ws[0], cfg("clock", 1200, 28));
-        assert_eq!(ws[1], cfg("date", 1200, 106));
-        assert_eq!(ws[2], cfg("cpuMem", 1200, 170));
-        assert_eq!(ws[3], cfg("notes", 1020, 340));
-        assert_eq!(ws[4], cfg("todo", 1256, 340));
+        assert_eq!(ws[0], cfg("clock", 1696, 24));
+        assert_eq!(ws[1], cfg("date", 1676, 128));
+        assert_eq!(ws[2], cfg("cpuMem", 1656, 232));
+        assert_eq!(ws[3], cfg("notes", 1300, 340));
+        assert_eq!(ws[4], cfg("todo", 1616, 400));
         // id 与 kind 一致（默认组件）
         assert!(ws.iter().all(|w| w.id == w.kind));
+    }
+
+    #[test]
+    fn normalize_fills_missing_size() {
+        // 旧配置无 w/h（serde 默认 0）→ 按 kind 回填
+        let old = WidgetConfig {
+            id: "clock".into(),
+            kind: "clock".into(),
+            x: 0,
+            y: 0,
+            w: 0,
+            h: 0,
+            collapsed: false,
+            locked: false,
+        };
+        assert_eq!(normalize_widget(old), cfg("clock", 0, 0));
+        // 过小 → 下限；过大 → 上限
+        let tiny = WidgetConfig {
+            w: 10,
+            h: 10,
+            ..cfg("todo", 0, 0)
+        };
+        assert_eq!(normalize_widget(tiny.clone()).w, MIN_WIDGET_W);
+        assert_eq!(normalize_widget(tiny).h, MIN_WIDGET_H);
+        let huge = WidgetConfig {
+            w: 99_999,
+            h: 99_999,
+            ..cfg("todo", 0, 0)
+        };
+        assert_eq!(normalize_widget(huge.clone()).w, MAX_WIDGET_SIZE);
+        assert_eq!(normalize_widget(huge).h, MAX_WIDGET_SIZE);
+        // 合法尺寸原样保留
+        assert_eq!(normalize_widget(cfg("cpuMem", 1, 2)), cfg("cpuMem", 1, 2));
+    }
+
+    #[test]
+    fn legacy_layout_migrates_to_new_defaults() {
+        let dir = unique_dir("legacy");
+        let path = dir.join("widgets.json");
+        // 旧配置无 w/h → 整体迁移到新默认布局；便签/待办保留
+        let legacy = WidgetConfig {
+            w: 0,
+            h: 0,
+            ..cfg("clock", 1200, 28)
+        };
+        save_store_at(
+            &path,
+            &WidgetStore {
+                widgets: vec![legacy],
+                notes: vec![note("n1", "a")],
+                todos: vec![todo("t1", "x")],
+            },
+        )
+        .unwrap();
+        let store = load_or_default(&path);
+        assert_eq!(store.widgets, default_widgets());
+        assert_eq!(store.notes, vec![note("n1", "a")]);
+        assert_eq!(store.todos, vec![todo("t1", "x")]);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -298,7 +439,9 @@ mod tests {
         // 同 id 替换位置
         let out = upsert_widget(&out, &cfg("clock", 100, 50));
         assert_eq!(out.len(), 2);
-        assert!(out.iter().any(|w| w.id == "clock" && w.x == 100 && w.y == 50));
+        assert!(out
+            .iter()
+            .any(|w| w.id == "clock" && w.x == 100 && w.y == 50));
     }
 
     #[test]
@@ -313,7 +456,14 @@ mod tests {
         let list = vec![note("n1", "a")];
         let out = upsert_note(&list, &note("n2", "b"));
         assert_eq!(out.len(), 2);
-        let moved = NoteItem { id: "n1".into(), x: 5, y: 6, w: 200, h: 150, text: "a".into() };
+        let moved = NoteItem {
+            id: "n1".into(),
+            x: 5,
+            y: 6,
+            w: 200,
+            h: 150,
+            text: "a".into(),
+        };
         let out = upsert_note(&out, &moved);
         assert_eq!(out.len(), 2);
         assert_eq!(out[0], moved);
@@ -330,7 +480,11 @@ mod tests {
     #[test]
     fn upsert_todo_toggle_done() {
         let list = vec![todo("t1", "x")];
-        let done = TodoItem { id: "t1".into(), text: "x".into(), done: true };
+        let done = TodoItem {
+            id: "t1".into(),
+            text: "x".into(),
+            done: true,
+        };
         let out = upsert_todo(&list, &done);
         assert_eq!(out.len(), 1);
         assert!(out[0].done);
@@ -362,7 +516,14 @@ mod tests {
         assert!(load_store_at(&path).is_none());
         // 损坏但有 .bak → 回退 .bak
         let bak = dir.join("widgets.json.bak");
-        save_store_at(&bak, &WidgetStore { widgets: vec![cfg("date", 9, 9)], ..Default::default() }).unwrap();
+        save_store_at(
+            &bak,
+            &WidgetStore {
+                widgets: vec![cfg("date", 9, 9)],
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let store = load_store_at(&path).unwrap();
         assert_eq!(store.widgets, vec![cfg("date", 9, 9)]);
         std::fs::remove_dir_all(&dir).ok();

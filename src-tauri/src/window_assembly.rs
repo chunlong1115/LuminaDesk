@@ -13,8 +13,8 @@ use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, DefWindowProcW, SetWindowLongPtrW, GWLP_WNDPROC, WS_CAPTION, WS_MAXIMIZEBOX,
-    WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME, WNDPROC,
+    CallWindowProcW, DefWindowProcW, GetWindowLongPtrW, SetWindowLongPtrW, GWLP_WNDPROC, GWL_STYLE,
+    WNDPROC, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
 };
 
 /// 已子类化窗口的原窗口过程（key = hwnd）。
@@ -29,8 +29,60 @@ fn procs() -> &'static Mutex<HashMap<isize, WNDPROC>> {
 /// WM_NCCALCSIZE 返回 0 后这些位不参与布局，剥除是为了免 Snap Layouts 悬浮、
 /// 系统菜单等系统行为。纯函数便于单测
 pub(crate) fn borderless_style(style: u32) -> u32 {
-    style
-        & !(WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0)
+    style & !(WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0)
+}
+
+/// 去掉 Win11 的系统窗口装饰（圆角裁切 + 1px 边框线 + 活动窗口强调色描边）。
+/// 桌面层窗口内容应直接落在壁纸上（参考 DeskBox / MyDockFinder 的格子观感），
+/// 任何系统描边都会在边缘露出线与壁纸不协调的线；全屏浮层被激活时 Win11
+/// 还会沿屏幕四边画一圈强调色边框（实测），故同时把可见边框厚度设为 0。
+/// DWM 属性在 Win10/旧版本上不支持，失败忽略。
+pub(crate) fn remove_system_frame(hwnd: HWND) {
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+    };
+    unsafe {
+        let corner = DWMWCP_DONOTROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const _ as *const core::ffi::c_void,
+            std::mem::size_of_val(&corner) as u32,
+        );
+        // DWMWA_COLOR_NONE：不绘制系统边框
+        let none: u32 = 0xFFFF_FFFE;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            &none as *const _ as *const core::ffi::c_void,
+            std::mem::size_of_val(&none) as u32,
+        );
+        // Win11 22H2+：活动窗口强调色边框厚度归零（全屏浮层激活时沿屏幕四边
+        // 出现一圈强调色描边，即用户反馈的「大边框」）
+        let thickness: u32 = 0;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_VISIBLE_FRAME_BORDER_THICKNESS,
+            &thickness as *const _ as *const core::ffi::c_void,
+            std::mem::size_of_val(&thickness) as u32,
+        );
+    }
+}
+
+/// 重新剥离框架样式并清除 DWM 边框（幂等）。
+/// tao 的样式模型对顶层窗口始终保留 WS_CAPTION：窗口 show / 重排时 tao 会按自身
+/// 状态重算样式，把框架位加回来（实测挂载后容器样式回到 0x00CB0000 一类），
+/// Win11 会据此沿全屏窗口绘制 1px 边框——即启动瞬间的「覆盖桌面的窗口边框」。
+pub(crate) fn sanitize_frame(hwnd: HWND) {
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        let stripped = borderless_style(style);
+        if stripped != style {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, stripped as isize);
+        }
+    }
+    remove_system_frame(hwnd);
 }
 
 /// 安装窗口过程子类化（幂等）：先记录原过程，再挂新过程。
@@ -76,22 +128,47 @@ pub(crate) fn call_original(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
 mod tests {
     use super::*;
     use windows::Win32::UI::WindowsAndMessaging::{
-        WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
+        WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_POPUP, WS_VISIBLE,
     };
 
     #[test]
     fn borderless_style_strips_frame_bits() {
         // 标题栏/调整边框/系统菜单/最小化/最大化位全部剥除
-        let frame_bits = WS_CAPTION.0
-            | WS_THICKFRAME.0
-            | WS_SYSMENU.0
-            | WS_MINIMIZEBOX.0
-            | WS_MAXIMIZEBOX.0;
+        let frame_bits =
+            WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0;
         assert_eq!(borderless_style(frame_bits), 0);
         // 其余位（VISIBLE/CLIPSIBLINGS/CLIPCHILDREN）原样保留
         let kept = WS_VISIBLE.0 | WS_CLIPSIBLINGS.0 | WS_CLIPCHILDREN.0;
         assert_eq!(borderless_style(frame_bits | kept), kept);
         // 空样式幂等
         assert_eq!(borderless_style(0), 0);
+    }
+
+    #[test]
+    fn borderless_style_strips_observed_tao_restored_style() {
+        // 实测回归：tao 在 show / 重排后把容器样式重算成 0x54CB0000
+        // （CHILD|VISIBLE|CLIPSIBLINGS|CLIPCHILDREN + CAPTION/SYSMENU/MIN/MAX），
+        // Win11 据此沿全屏窗口画一圈边框。剥离后必须只剩窗口行为位。
+        let tao_restored = 0x54CB_0000u32;
+        let stripped = borderless_style(tao_restored);
+        assert_eq!(stripped, WS_CHILD.0 | WS_VISIBLE.0 | WS_CLIPSIBLINGS.0);
+        // 再剥一次不应变化（WM_STYLECHANGING 拦截会被系统重复触发）
+        assert_eq!(borderless_style(stripped), stripped);
+    }
+
+    #[test]
+    fn borderless_style_keeps_popup_and_window_bits() {
+        // 顶层/子窗口切换依赖 WS_POPUP/WS_CHILD，裁剪不得误伤；
+        // 命中穿透相关位同样保留
+        let style = WS_POPUP.0 | WS_CHILD.0 | WS_VISIBLE.0 | WS_CAPTION.0;
+        let expected = WS_POPUP.0 | WS_CHILD.0 | WS_VISIBLE.0;
+        assert_eq!(borderless_style(style), expected);
+    }
+
+    #[test]
+    fn borderless_style_is_idempotent() {
+        let frame_only = WS_CAPTION.0 | WS_THICKFRAME.0;
+        assert_eq!(borderless_style(frame_only), 0);
+        assert_eq!(borderless_style(borderless_style(frame_only)), 0);
     }
 }

@@ -15,6 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::Topology;
+use crate::window_assembly::sanitize_frame;
 
 pub fn to_isize(h: HWND) -> isize {
     h.0 as isize
@@ -28,7 +29,15 @@ pub fn from_isize(v: isize) -> HWND {
 /// 两拓扑共用同一流程：先置 WS_CHILD 才能让 SetParent 建立真正的父子关系
 /// （否则 WS_POPUP 窗口 SetParent 只建立 owner 关系，GetParent 会返回 NULL——MSDN 已知坑）。
 /// 24H2 是否还需额外步骤（置于 DefView 之下）本机不可实测，待 VM 验证。
-pub fn attach(hwnd: HWND, host: HWND, topology: Topology, x: i32, y: i32, w: i32, h: i32) -> Result<(), String> {
+pub fn attach(
+    hwnd: HWND,
+    host: HWND,
+    topology: Topology,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Result<(), String> {
     unsafe {
         // 1. 不抢焦点、不进任务栏；加 NRB 实现透明（见模块注释）
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
@@ -40,7 +49,11 @@ pub fn attach(hwnd: HWND, host: HWND, topology: Topology, x: i32, y: i32, w: i32
 
         // 2. POPUP → CHILD（坐标将相对宿主客户区）
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
-        SetWindowLongPtrW(hwnd, GWL_STYLE, ((style & !WS_POPUP.0) | WS_CHILD.0) as isize);
+        SetWindowLongPtrW(
+            hwnd,
+            GWL_STYLE,
+            ((style & !WS_POPUP.0) | WS_CHILD.0) as isize,
+        );
 
         // 3. 挂载 + 双重校验（失败等 500ms 再查一次——偶发异步生效）
         let prev = SetParent(hwnd, Some(host));
@@ -86,6 +99,9 @@ pub fn attach(hwnd: HWND, host: HWND, topology: Topology, x: i32, y: i32, w: i32
             h,
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
         );
+        // 挂载/重排后样式可能被 tao 重算、DWM 也可能恢复默认边框装饰：
+        // 再次剥离框架位并清除 DWM 边框，避免 Win11 沿全屏容器画一圈边框
+        sanitize_frame(hwnd);
         Ok(())
     }
 }
@@ -95,7 +111,11 @@ pub fn detach(hwnd: HWND) {
     unsafe {
         let _ = SetParent(hwnd, None);
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
-        SetWindowLongPtrW(hwnd, GWL_STYLE, ((style & !WS_CHILD.0) | WS_POPUP.0) as isize);
+        SetWindowLongPtrW(
+            hwnd,
+            GWL_STYLE,
+            ((style & !WS_CHILD.0) | WS_POPUP.0) as isize,
+        );
         let _ = SetWindowPos(
             hwnd,
             None,

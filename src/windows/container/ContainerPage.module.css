@@ -8,12 +8,13 @@ body,
 }
 
 .page {
-  position: relative;
-  width: 100vw;
-  height: 100vh;
+  position: fixed;
+  inset: 0;
   background: transparent;
   user-select: none;
   overflow: hidden;
+  /* 空白区保持穿透：只有图标/菜单被标记为命中区并接收指针 */
+  pointer-events: none;
 }
 
 .item {
@@ -24,17 +25,66 @@ body,
   justify-content: flex-start;
   padding-top: 8px;
   box-sizing: border-box;
-  border-radius: 8px;
+  border-radius: 10px;
   cursor: default;
+  pointer-events: auto;
+  touch-action: none;
+  transition:
+    background 0.12s ease,
+    box-shadow 0.12s ease,
+    opacity 0.12s ease;
+}
+
+/* 拖动中：抬升 + 半透明，明确「已抓取」 */
+.dragging {
+  z-index: 5;
+  cursor: grabbing;
+  opacity: 0.92;
+  background: rgba(125, 180, 255, 0.14);
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(125, 180, 255, 0.45);
+  will-change: transform;
 }
 
 .item:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 8px 18px rgba(0, 0, 0, 0.22);
 }
 
 .selected {
   background: rgba(125, 180, 255, 0.22);
   outline: 1px solid rgba(125, 180, 255, 0.5);
+}
+
+/* 吸附落点预览：与目标格子完全重合的虚线框 */
+.slot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1.5px dashed rgba(140, 190, 255, 0.65);
+  background: rgba(90, 162, 255, 0.1);
+  box-shadow:
+    inset 0 0 18px rgba(90, 162, 255, 0.18),
+    0 0 12px rgba(90, 162, 255, 0.12);
+  pointer-events: none;
+  will-change: transform;
+  animation: slotPulse 1.1s ease-in-out infinite;
+}
+
+@keyframes slotPulse {
+  0%,
+  100% {
+    opacity: 0.65;
+  }
+
+  50% {
+    opacity: 1;
+  }
 }
 
 .iconWrap {
@@ -50,6 +100,7 @@ body,
   height: 36px;
   object-fit: contain;
   pointer-events: none;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.4));
 }
 
 .iconPlaceholder {
@@ -98,6 +149,15 @@ body,
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+}
+
+/* 菜单外部点击遮罩（浮层窗口内承接点击并关闭菜单） */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  pointer-events: auto;
 }
 
 .submenu {

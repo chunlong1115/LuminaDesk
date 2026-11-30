@@ -1,0 +1,96 @@
+/* Dock 运行中应用的窗口预览：悬停图标后弹出的横向卡片面板 */
+
+.panel {
+  position: fixed;
+  z-index: 3;
+  transform: translate(-50%, calc(-100% - 20px));
+  display: flex;
+  gap: 10px;
+  padding: 10px;
+  max-width: calc(100vw - 16px);
+  overflow-x: auto;
+  background: rgba(16, 21, 31, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 12px;
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, 0.55),
+    0 2px 8px rgba(0, 0, 0, 0.3);
+  backdrop-filter: blur(24px) saturate(1.4);
+  pointer-events: auto;
+}
+
+/* 上方空间不足：改为在锚点下方展开（与文件夹面板一致） */
+.panelBelow {
+  transform: translate(-50%, 20px);
+}
+
+.panel::-webkit-scrollbar {
+  height: 6px;
+}
+
+.panel::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 3px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 0 220px;
+  width: 220px;
+  padding: 6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: background 120ms ease;
+}
+
+.card:hover {
+  background: rgba(125, 180, 255, 0.16);
+}
+
+.card:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 1.5px rgba(125, 180, 255, 0.65);
+}
+
+.thumbBox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 124px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+}
+
+.thumb {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.thumbHint {
+  color: rgba(238, 242, 248, 0.45);
+  font-size: 11px;
+}
+
+.title {
+  width: 100%;
+  color: #e8f0ff;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card {
+    transition: none;
+  }
+}

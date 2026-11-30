@@ -138,3 +138,39 @@ body {
   background: rgba(255, 255, 255, 0.08);
   color: #e8f0ff;
 }
+
+.hint {
+  margin: 6px 0 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgba(232, 240, 255, 0.62);
+}
+
+.groupList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.groupRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.groupName {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e8f0ff;
+}
+
+.groupDefault {
+  padding: 6px 14px;
+  font-size: 11.5px;
+  color: rgba(232, 240, 255, 0.45);
+}

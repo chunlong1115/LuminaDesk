@@ -24,6 +24,10 @@ describe("nextWidgetPos 新增位置", () => {
       kind: "clock" as const,
       x: 0,
       y: 0,
+      w: 200,
+      h: 96,
+      collapsed: false,
+      locked: false,
     }));
     expect(nextWidgetPos(list)).toEqual({ x: 160, y: 160 });
   });

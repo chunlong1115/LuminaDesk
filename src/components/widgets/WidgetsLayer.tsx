@@ -5,6 +5,7 @@ import { CpuMem } from "./CpuMem";
 import { DateWidget } from "./Date";
 import { Notes } from "./Notes";
 import { Todo } from "./Todo";
+import { WidgetBox } from "./WidgetBox";
 import styles from "./WidgetsLayer.module.css";
 
 /** 组件 → 渲染器映射（便签坐标独立于卡片位，特殊处理） */
@@ -17,9 +18,10 @@ const RENDERERS: Record<WidgetKind, ComponentType> = {
 };
 
 /**
- * 小组件层：默认合并进容器窗口（壁纸层，图标之上）。
- * 层本身不拦截鼠标（pointer-events:none），卡片/便签各自接收事件，
- * 空白区照常框选/拖动图标。「浮于图标之上」模式见 widgets 窗口（阶段 3 任务 3）。
+ * 小组件层：仅在 widgets-0 浮层窗口渲染（容器位于图标层之下，无法接收点击）。
+ * 每个组件以 DeskBox 风格格子（WidgetBox）承载：标题栏拖动、右下角缩放、折叠胶囊。
+ * 层本身不拦截鼠标（pointer-events:none），格子各自接收事件，
+ * 空白区点击经 WM_NCHITTEST 透传给桌面图标层。
  */
 export function WidgetsLayer() {
   const widgets = useWidgets((s) => s.widgets);
@@ -33,20 +35,17 @@ export function WidgetsLayer() {
       {widgets.map((w) => {
         const Cmp = RENDERERS[w.kind];
         if (w.kind === "notes") {
-          // 便签卡片坐标取自身（容器层坐标系），仅占位不套卡片
+          // 便签为独立浮卡（各自坐标/尺寸），不套格子
           return <Cmp key={w.id} />;
         }
         return (
-          <div
+          <WidgetBox
             key={w.id}
-            className={`${styles.card} ${w.kind === "todo" ? styles.cardTodo : ""}`}
-            style={{ left: w.x, top: w.y }}
-            data-hit-region=""
-            /* 浮层窗口据此测量卡片外框并做视口内坐标夹取（见 WidgetsPage） */
-            data-widget-id={w.id}
+            config={w}
+            center={w.kind === "clock" || w.kind === "date"}
           >
             <Cmp />
-          </div>
+          </WidgetBox>
         );
       })}
     </div>
