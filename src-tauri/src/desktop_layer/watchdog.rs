@@ -87,9 +87,3 @@ pub fn reattach(app: &AppHandle, attempts: &mut Vec<Instant>) {
         Err(e) => log::warn!("reattach failed: {e}"),
     }
 }
-
-/// 宿主重定位（S5/S7/S8 路径）后由事件驱动调用
-pub fn trigger_from_event(app: &AppHandle) {
-    let mut attempts: Vec<Instant> = Vec::new();
-    reattach(app, &mut attempts);
-}

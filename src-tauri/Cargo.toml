@@ -1,6 +1,6 @@
 [package]
 name = "luminadesk"
-version = "0.1.0"
+version = "0.1.1"
 description = "LuminaDesk — Windows 桌面美化与效率工具"
 edition = "2021"
 

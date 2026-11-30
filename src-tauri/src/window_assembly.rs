@@ -104,11 +104,6 @@ pub(crate) fn install_subclass(
     }
 }
 
-/// 清理子类化记录（窗口销毁时调用；链表本身随窗口失效由系统回收）
-pub(crate) fn remove_subclass(hwnd: HWND) {
-    procs().lock().unwrap().remove(&(hwnd.0 as isize));
-}
-
 /// 子类化过程统一出口：转发给原窗口过程（无登记时 DefWindowProc 兜底）
 pub(crate) fn call_original(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let orig = procs()

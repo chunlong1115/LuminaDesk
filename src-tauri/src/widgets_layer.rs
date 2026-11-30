@@ -27,7 +27,7 @@ use crate::desktop_layer::DESKTOP_LAYER_ARGS;
 use crate::utils::dpi::physical_to_logical;
 use crate::utils::hit_test;
 use crate::window_assembly::{
-    borderless_style, call_original, install_subclass, remove_subclass, remove_system_frame,
+    borderless_style, call_original, install_subclass, remove_system_frame,
 };
 
 /// 浮层窗口 label（v1 主显示器；多显示器拓扑属后续任务）
@@ -137,18 +137,6 @@ pub fn create(app: &AppHandle) -> Result<(), String> {
     }
 
     log::info!("widgets layer created: 0x{:X}", hwnd.0 as isize);
-    Ok(())
-}
-
-/// 销毁浮层窗口并清理其子类化记录
-pub fn destroy(app: &AppHandle) -> Result<(), String> {
-    let Some(w) = app.get_webview_window(WIDGETS_LABEL) else {
-        return Ok(());
-    };
-    let hwnd = HWND(w.hwnd().map_err(|e| e.to_string())?.0);
-    w.close().map_err(|e| e.to_string())?;
-    remove_subclass(hwnd);
-    log::info!("widgets layer destroyed");
     Ok(())
 }
 

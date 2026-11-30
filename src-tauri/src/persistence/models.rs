@@ -15,20 +15,3 @@ pub struct Settings {
     /// 桌面右键替换（WH_MOUSE_LL 钩子，默认关闭）
     pub desktop_menu_enabled: bool,
 }
-
-/// 容器布局（物理像素存盘，加载时按当前 DPI 换算）
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct ContainerLayout {
-    pub x: i32,
-    pub y: i32,
-    pub width: u32,
-    pub height: u32,
-}
-
-/// 虚拟分组
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct VirtualGroup {
-    pub id: String,
-    pub name: String,
-    pub item_paths: Vec<String>,
-}

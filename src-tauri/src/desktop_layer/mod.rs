@@ -7,7 +7,6 @@
 //! 4. 重建唯一 label：explorer 死后 Tauri label 永久泄漏，重建用 container-{monitor}-g{n}
 
 pub mod attach;
-pub mod geometry;
 pub mod host;
 pub mod watchdog;
 

@@ -7,7 +7,6 @@
 //! - 开关持久化到 settings.json（persistence::models::Settings.desktop_menu_enabled）
 //! - 风险标注：全局钩子对安全软件可见；阶段 5 签名后复验
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -22,7 +21,6 @@ use crate::events::DESKTOP_MENU_CLICK;
 enum HookCmd {
     Enable,
     Disable,
-    Quit,
 }
 
 /// 命中过滤（纯逻辑，可单测）：桌面层窗口类
@@ -48,12 +46,6 @@ pub(crate) fn is_desktop_click(hwnd: HWND) -> bool {
         }
     }
     false
-}
-
-/// 钩子是否已安装（诊断/测试用）
-static HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
-pub fn hook_installed() -> bool {
-    HOOK_INSTALLED.load(Ordering::SeqCst)
 }
 
 unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -96,7 +88,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
 static HOOK_APP: std::sync::Mutex<Option<tauri::AppHandle>> = std::sync::Mutex::new(None);
 
 /// 启动钩子线程：安装 LL 钩子 + 消息泵（阻塞；放专用线程）
-pub fn spawn(app: tauri::AppHandle, rx: Receiver<HookCmd>) {
+fn spawn(app: tauri::AppHandle, rx: Receiver<HookCmd>) {
     *HOOK_APP.lock().unwrap() = Some(app);
     std::thread::Builder::new()
         .name("lumina-mouse-hook".into())
@@ -140,7 +132,6 @@ fn hook_loop(rx: Receiver<HookCmd>) {
                             continue;
                         }
                         hook = Some(h.unwrap_or_default());
-                        HOOK_INSTALLED.store(true, Ordering::SeqCst);
                         log::info!("desktop menu hook installed");
                     }
                 }
@@ -150,19 +141,8 @@ fn hook_loop(rx: Receiver<HookCmd>) {
                     unsafe {
                         let _ = UnhookWindowsHookEx(h);
                     }
-                    HOOK_INSTALLED.store(false, Ordering::SeqCst);
                     log::info!("desktop menu hook uninstalled");
                 }
-            }
-            Some(HookCmd::Quit) => {
-                if let Some(h) = hook.take() {
-                    unsafe {
-                        let _ = UnhookWindowsHookEx(h);
-                    }
-                }
-                HOOK_INSTALLED.store(false, Ordering::SeqCst);
-                *HOOK_APP.lock().unwrap() = None;
-                break;
             }
             None => {}
         }
