@@ -40,8 +40,10 @@ pub(crate) fn force_bottom_on_change(flags: u32, insert_after: isize) -> bool {
     flags & SWP_NOZORDER.0 == 0 && insert_after != HWND_BOTTOM.0 as isize
 }
 
-/// 创建浮层窗口：免激活 + TOOLWINDOW（不进 alt-tab）+ 覆盖主显示器 + 置底。
+/// 创建浮层窗口：免激活 + TOOLWINDOW（不进 alt-tab）+ 覆盖主显示器工作区 + 置底。
 /// 已存在则幂等返回。
+/// 几何取**工作区**而非整屏：整屏浮层会盖住任务栏，任务栏点击被 WebView 子窗口吞掉
+/// （表现为任务栏点不动）。工作区已扣除任务栏/停靠栏，Dock 也随之落在任务栏上方。
 /// 几何在建窗参数按逻辑像素落地（而非建窗后原生 SetWindowPos 改尺寸）：
 /// visible(false)+默认尺寸建窗会让 WebView2 缩放因子按初始上下文冻结，
 /// 125% 缩放下实测 dpr 恒 1.0；建窗即给足目标几何则按其所在显示器 DPI 正确初始化。
@@ -58,18 +60,26 @@ pub fn create(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .ok_or("primary monitor not found")?;
     let scale = monitor.scale_factor();
-    let (lx, ly) = physical_to_logical((monitor.position().x, monitor.position().y), scale);
-    let (lw, lh) = physical_to_logical(
-        (monitor.size().width as i32, monitor.size().height as i32),
-        scale,
-    );
+    // 优先用工作区（扣除任务栏），取不到时回退整屏
+    let (mx, my, mw, mh) = primary_work_area().unwrap_or((
+        monitor.position().x,
+        monitor.position().y,
+        monitor.size().width as i32,
+        monitor.size().height as i32,
+    ));
+    let (lx, ly) = physical_to_logical((mx, my), scale);
+    let (lw, lh) = physical_to_logical((mw, mh), scale);
     log::info!(
-        "widgets layer geometry: monitor physical=({},{}) pos=({},{}) scale={} -> logical=({},{}), size=({},{})",
+        "widgets layer geometry: monitor physical=({},{}) pos=({},{}) scale={} work=({},{},{},{}) -> logical=({},{}), size=({},{})",
         monitor.size().width,
         monitor.size().height,
         monitor.position().x,
         monitor.position().y,
         scale,
+        mx,
+        my,
+        mw,
+        mh,
         lx,
         ly,
         lw,
@@ -119,12 +129,10 @@ pub fn create(app: &AppHandle) -> Result<(), String> {
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
         SetWindowLongPtrW(hwnd, GWL_STYLE, borderless_style(style) as isize);
 
-        // 置底（桌面图标之上、普通窗口之下）+ 显式落地物理屏幕矩形 + FRAMECHANGED
+        // 置底（桌面图标之上、普通窗口之下）+ 显式落地物理工作区矩形 + FRAMECHANGED
         // 重排 client + 首次显示。SetWindowPos 以物理像素计（进程 PMv2），直接取
-        // monitor 物理值；WM_NCCALCSIZE 返回 0 后 outer=client=屏幕矩形。
+        // 工作区物理值；WM_NCCALCSIZE 返回 0 后 outer=client=工作区矩形。
         // 若不显式带尺寸，创建期 outer（逻辑尺寸+阴影内缩，实测 1936×1089）会残留
-        let (mx, my) = (monitor.position().x, monitor.position().y);
-        let (mw, mh) = (monitor.size().width as i32, monitor.size().height as i32);
         let _ = SetWindowPos(
             hwnd,
             Some(HWND_BOTTOM),
@@ -138,6 +146,30 @@ pub fn create(app: &AppHandle) -> Result<(), String> {
 
     log::info!("widgets layer created: 0x{:X}", hwnd.0 as isize);
     Ok(())
+}
+
+/// 主显示器工作区（物理像素，已扣除任务栏）；取不到或尺寸非法时返回 None。
+fn primary_work_area() -> Option<(i32, i32, i32, i32)> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+    let mut rect = RECT::default();
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some(&mut rect as *mut RECT as *mut core::ffi::c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+        .ok()?;
+    }
+    let w = rect.right - rect.left;
+    let h = rect.bottom - rect.top;
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    Some((rect.left, rect.top, w, h))
 }
 
 /// 窗口过程子类化（幂等，共享装配模块）：WM_NCCALCSIZE 归零 + WM_NCHITTEST 穿透
