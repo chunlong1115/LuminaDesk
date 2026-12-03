@@ -1,0 +1,50 @@
+/* 浮层窗口（widgets-0）自身样式：隐藏桌面内容后的恢复入口 */
+
+.restoreHint {
+  position: fixed;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(16, 22, 36, 0.86);
+  color: #e9eefb;
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  font-size: 12.5px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(12px);
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    transform 0.15s ease;
+}
+
+.restoreHint:hover {
+  background: rgba(32, 46, 74, 0.92);
+  border-color: rgba(120, 150, 255, 0.55);
+  transform: translateX(-50%) translateY(-1px);
+}
+
+.restoreHint:active {
+  transform: translateX(-50%) translateY(0);
+}
+
+.restoreHint svg {
+  flex: 0 0 auto;
+  opacity: 0.85;
+}
+
+.restoreHint em {
+  font-style: normal;
+  color: rgba(233, 238, 251, 0.5);
+  font-size: 11.5px;
+}

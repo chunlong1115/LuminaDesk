@@ -7,6 +7,7 @@ import {
   capsuleWidth,
   clampWidgetSize,
   defaultWidgetSize,
+  placeWidgetAt,
   widgetOuterSize,
   WIDGET_TITLES,
 } from "./widgetLayout";
@@ -18,6 +19,7 @@ describe("defaultWidgetSize", () => {
     expect(defaultWidgetSize("cpuMem")).toEqual({ w: 240, h: 160 });
     expect(defaultWidgetSize("notes")).toEqual({ w: 300, h: 240 });
     expect(defaultWidgetSize("todo")).toEqual({ w: 280, h: 360 });
+    expect(defaultWidgetSize("music")).toEqual({ w: 280, h: 176 });
   });
 });
 
@@ -50,13 +52,36 @@ describe("clampWidgetSize", () => {
 });
 
 describe("WIDGET_TITLES", () => {
-  it("五种组件都有标题", () => {
+  it("六种组件都有标题", () => {
     expect(Object.keys(WIDGET_TITLES).sort()).toEqual([
       "clock",
       "cpuMem",
       "date",
+      "music",
       "notes",
       "todo",
     ]);
+  });
+});
+
+describe("placeWidgetAt", () => {
+  it("正常落点按指针位置取整", () => {
+    expect(placeWidgetAt(120.4, 88.6, 200, 96, 1920, 1032)).toEqual({ x: 120, y: 89 });
+  });
+
+  it("右下越界时收回视口内（保留 8px 边距）", () => {
+    expect(placeWidgetAt(1900, 1020, 200, 96, 1920, 1032)).toEqual({
+      x: 1712,
+      y: 928,
+    });
+  });
+
+  it("负坐标夹到边距", () => {
+    expect(placeWidgetAt(-40, -10, 200, 96, 1920, 1032)).toEqual({ x: 8, y: 8 });
+  });
+
+  it("视口比组件还小时不产生负坐标", () => {
+    const p = placeWidgetAt(10, 10, 400, 400, 300, 300);
+    expect(p).toEqual({ x: 8, y: 8 });
   });
 });

@@ -48,7 +48,7 @@ export interface HitRegion {
   h: number;
 }
 
-export type WidgetKind = "clock" | "date" | "notes" | "todo" | "cpuMem";
+export type WidgetKind = "clock" | "date" | "notes" | "todo" | "cpuMem" | "music";
 
 /** 组件配置（与 Rust commands::widgets::WidgetConfig 对齐） */
 export interface WidgetConfig {
@@ -63,6 +63,8 @@ export interface WidgetConfig {
   collapsed: boolean;
   /** 锁定位置/尺寸（防误拖动；仍可折叠） */
   locked: boolean;
+  /** 用户自定义名称；空时按 kind 显示默认标签 */
+  name?: string;
 }
 
 /** 便签（与 Rust commands::widgets::NoteItem 对齐） */
@@ -80,6 +82,20 @@ export interface TodoItem {
   id: string;
   text: string;
   done: boolean;
+}
+
+/** 全局媒体会话快照（与 Rust media::MediaSnapshot 对齐） */
+export interface MediaSnapshot {
+  has_session: boolean;
+  track_id: string;
+  title: string;
+  artist: string;
+  album: string;
+  playing: boolean;
+  position_ms: number;
+  duration_ms: number;
+  /** 缺省 = 未变化（沿用上次封面）；null = 明确无封面；string = data URL */
+  artwork?: string | null;
 }
 
 // ---- 命令 ----
@@ -106,6 +122,15 @@ export async function desktopMenuSet(enabled: boolean): Promise<boolean> {
 
 export async function desktopMenuGet(): Promise<boolean> {
   return invoke("desktop_menu_get");
+}
+
+/** 双击桌面空白处隐藏/显示（与右键替换共用鼠标钩子） */
+export async function quickHideSet(enabled: boolean): Promise<boolean> {
+  return invoke("quick_hide_set", { enabled });
+}
+
+export async function quickHideGet(): Promise<boolean> {
+  return invoke("quick_hide_get");
 }
 
 /** 开机自启：当前是否已按本程序路径写入 HKCU Run */
@@ -149,6 +174,29 @@ export async function widgetsUpsert(config: WidgetConfig): Promise<WidgetConfig[
 
 export async function widgetsRemove(id: string): Promise<WidgetConfig[]> {
   return invoke("widgets_remove", { id });
+}
+
+// ---- 全局媒体会话（SMTC） ----
+
+export async function mediaGet(): Promise<MediaSnapshot> {
+  return invoke("media_get");
+}
+
+/** 订阅引用计数（>0 时 Rust 侧工作线程存活） */
+export async function mediaSubscribe(enabled: boolean): Promise<number> {
+  return invoke("media_subscribe", { enabled });
+}
+
+export async function mediaPlayPause(): Promise<void> {
+  return invoke("media_play_pause");
+}
+
+export async function mediaNext(): Promise<void> {
+  return invoke("media_next");
+}
+
+export async function mediaPrevious(): Promise<void> {
+  return invoke("media_previous");
 }
 
 // ---- 便签 CRUD ----
@@ -333,9 +381,16 @@ export const EVENTS = {
   groupsChanged: "lumina://groups-changed",
   desktopIconsChanged: "lumina://desktop-icons-changed",
   widgetsChanged: "lumina://widgets-changed",
+  mediaChanged: "lumina://media-changed",
   reattachLimit: "lumina://reattach-limit",
   desktopMenuClick: "lumina://desktop-menu-click",
+  desktopQuickHide: "lumina://desktop-quick-hide",
 } as const;
+
+export interface DesktopQuickHidePayload {
+  /** true = 桌面空白处双击；false = 托盘菜单触发（不受接管状态限制） */
+  onDesktop?: boolean;
+}
 
 export interface DesktopMenuClickPayload {
   x: number;

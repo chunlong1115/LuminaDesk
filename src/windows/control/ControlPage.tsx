@@ -15,6 +15,8 @@ import {
   layerDetachNow,
   layerStatus,
   onEvent,
+  quickHideGet,
+  quickHideSet,
   widgetsList,
   widgetsRemove,
   widgetsUpsert,
@@ -43,25 +45,43 @@ function WidgetRow({
 }) {
   const [x, setX] = useState(String(w.x));
   const [y, setY] = useState(String(w.y));
+  const [name, setName] = useState(w.name ?? "");
 
-  const commit = (nx: string, ny: string) => {
+  const commitPos = (nx: string, ny: string) => {
     const px = parsePos(nx, w.x);
     const py = parsePos(ny, w.y);
     if (px === w.x && py === w.y) return;
     onUpsert({ ...w, x: px, y: py });
   };
 
+  const commitName = (v: string) => {
+    const trimmed = v.trim();
+    if ((trimmed || undefined) === w.name) return;
+    onUpsert({ ...w, name: trimmed || undefined });
+  };
+
   return (
     <div className={styles.widgetRow}>
-      <span className={styles.widgetKind}>{WIDGET_KIND_LABELS[w.kind]}</span>
+      <input
+        className={styles.widgetName}
+        placeholder={WIDGET_KIND_LABELS[w.kind]}
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        onBlur={() => commitName(name)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+      />
       <label className={styles.widgetField}>
         X
         <input
           value={x}
           onChange={(e) => setX(e.target.value)}
-          onBlur={() => commit(x, y)}
+          onBlur={() => commitPos(x, y)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") commit(x, y);
+            if (e.key === "Enter") commitPos(x, y);
           }}
         />
       </label>
@@ -70,9 +90,9 @@ function WidgetRow({
         <input
           value={y}
           onChange={(e) => setY(e.target.value)}
-          onBlur={() => commit(x, y)}
+          onBlur={() => commitPos(x, y)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") commit(x, y);
+            if (e.key === "Enter") commitPos(x, y);
           }}
         />
       </label>
@@ -131,11 +151,43 @@ function GroupRow({
   );
 }
 
+/** 统一开关：隐藏原生 checkbox，使用轨道 + 滑块 */
+function Toggle({
+  checked,
+  onChange,
+  label,
+  desc,
+}: {
+  checked: boolean;
+  onChange: (on: boolean) => void;
+  label: string;
+  desc?: string;
+}) {
+  return (
+    <label className={styles.toggle}>
+      <input
+        className={styles.toggleInput}
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span className={styles.track} aria-hidden>
+        <span className={styles.thumb} />
+      </span>
+      <span className={styles.toggleText}>
+        {label}
+        {desc && <em>{desc}</em>}
+      </span>
+    </label>
+  );
+}
+
 /** 主控制窗口（设置、容器/组件管理、文件整理；关闭即销毁） */
 export function ControlPage() {
   const [status, setStatus] = useState("检测中…");
   const [busy, setBusy] = useState(false);
   const [desktopMenuEnabled, setDesktopMenuEnabled] = useState(false);
+  const [quickHideEnabled, setQuickHideEnabled] = useState(false);
   const [autoStart, setAutoStart] = useState(false);
   const [widgets, setWidgets] = useState<WidgetConfig[]>([]);
   const [addKind, setAddKind] = useState<WidgetKind>("clock");
@@ -149,6 +201,7 @@ export function ControlPage() {
 
   useEffect(() => {
     void desktopMenuGet().then(setDesktopMenuEnabled).catch(() => {});
+    void quickHideGet().then(setQuickHideEnabled).catch(() => {});
     void widgetsList().then(setWidgets).catch(() => {});
     void autostartGet().then(setAutoStart).catch(() => {});
   }, []);
@@ -208,6 +261,14 @@ export function ControlPage() {
       setDesktopMenuEnabled(await desktopMenuSet(enabled));
     } catch (e) {
       setStatus(`桌面右键设置失败: ${e}`);
+    }
+  };
+
+  const toggleQuickHide = async (enabled: boolean) => {
+    try {
+      setQuickHideEnabled(await quickHideSet(enabled));
+    } catch (e) {
+      setStatus(`双击隐藏设置失败: ${e}`);
     }
   };
 
@@ -274,50 +335,66 @@ export function ControlPage() {
     }
   };
 
+  const statusLine = (status.split("\n")[0] ?? "").slice(0, 60);
+
   return (
     <div className={styles.page}>
-      <h1>LuminaDesk</h1>
-      <section className={styles.card}>
-        <h2>桌面层</h2>
+      <header className={styles.header}>
+        <div className={styles.brand}>
+          <span className={styles.logo}>L</span>
+          <div>
+            <strong>LuminaDesk</strong>
+            <span className={styles.subtitle}>桌面工作台 · 控制台</span>
+          </div>
+        </div>
+        <span className={styles.statusChip} title={status}>
+          {statusLine}
+        </span>
+      </header>
+      <main className={styles.grid}>
+      <section className={`${styles.card} ${styles.span2}`}>
+        <div className={styles.cardHead}>
+          <h2>桌面层</h2>
+          <span className={styles.cardHint}>WorkerW 壁纸层</span>
+        </div>
         <div className={styles.row}>
-          <button disabled={busy} onClick={() => void toggleLayer(true)}>
+          <button
+            className={styles.btnPrimary}
+            disabled={busy}
+            onClick={() => void toggleLayer(true)}
+          >
             挂载
           </button>
-          <button disabled={busy} onClick={() => void toggleLayer(false)}>
+          <button className={styles.btn} disabled={busy} onClick={() => void toggleLayer(false)}>
             卸载
           </button>
-          <button disabled={busy} onClick={() => void refresh()}>
+          <button className={styles.btnGhost} disabled={busy} onClick={() => void refresh()}>
             刷新状态
           </button>
-          <label className={styles.check}>
-            <input
-              type="checkbox"
-              checked={desktopLayerEnabled}
-              onChange={(e) => void toggleLayer(e.target.checked)}
-            />
-            启用桌面层
-          </label>
+          <Toggle
+            checked={desktopLayerEnabled}
+            onChange={(v) => void toggleLayer(v)}
+            label="启用桌面层"
+          />
         </div>
         <pre className={styles.status}>{status}</pre>
       </section>
       <section className={styles.card}>
-        <h2>外观</h2>
-        <label className={styles.check}>
-          <input
-            type="checkbox"
-            checked={dockEnabled}
-            onChange={(e) => setDockEnabled(e.target.checked)}
-          />
-          显示底部玻璃 Dock 栏
-        </label>
-        <label className={styles.check}>
-          <input
-            type="checkbox"
-            checked={dockAutoHide}
-            onChange={(e) => setDockAutoHide(e.target.checked)}
-          />
-          Dock 自动隐藏（靠近屏幕底部呼出）
-        </label>
+        <div className={styles.cardHead}>
+          <h2>外观与启动</h2>
+        </div>
+        <Toggle
+          checked={dockEnabled}
+          onChange={setDockEnabled}
+          label="玻璃 Dock 栏"
+          desc="屏幕底部吸附放大，支持自动隐藏"
+        />
+        <Toggle
+          checked={dockAutoHide}
+          onChange={setDockAutoHide}
+          label="Dock 自动隐藏"
+          desc="靠近屏幕底部热区时呼出"
+        />
         <label className={styles.slider}>
           容器不透明度 {Math.round(containerOpacity * 100)}%
           <input
@@ -328,17 +405,18 @@ export function ControlPage() {
             onChange={(e) => set({ containerOpacity: Number(e.target.value) / 100 })}
           />
         </label>
-        <label className={styles.check}>
-          <input
-            type="checkbox"
-            checked={autoStart}
-            onChange={(e) => void toggleAutoStart(e.target.checked)}
-          />
-          登录 Windows 时自动启动
-        </label>
+        <Toggle
+          checked={autoStart}
+          onChange={(v) => void toggleAutoStart(v)}
+          label="登录 Windows 时自动启动"
+          desc="写入当前用户启动项，无需管理员权限"
+        />
       </section>
       <section className={styles.card}>
-        <h2>组件管理</h2>
+        <div className={styles.cardHead}>
+          <h2>小组件</h2>
+          <span className={styles.cardHint}>{widgets.length} 个</span>
+        </div>
         <div className={styles.widgetAddRow}>
           <select
             value={addKind}
@@ -352,7 +430,7 @@ export function ControlPage() {
               ),
             )}
           </select>
-          <button onClick={() => void addWidget()}>添加组件</button>
+          <button onClick={() => void addWidget()}>添加</button>
         </div>
         <div className={styles.widgetList}>
           {widgets.map((w) => (
@@ -364,24 +442,28 @@ export function ControlPage() {
             />
           ))}
         </div>
+        <p className={styles.hint}>桌面空白处右键 →「新建小组件」，可直接在指针位置创建。</p>
       </section>
-      <section className={styles.card}>
-        <h2>桌面图标收纳</h2>
-        <label className={styles.check}>
-          <input
-            type="checkbox"
-            checked={takeover}
-            onChange={(e) => void toggleTakeover(e.target.checked)}
-          />
-          接管桌面图标（隐藏系统图标，退出程序时自动恢复）
-        </label>
+      <section className={`${styles.card} ${styles.span2}`}>
+        <div className={styles.cardHead}>
+          <h2>桌面图标收纳</h2>
+          <span className={styles.cardHint}>{groups.length} 个收纳箱</span>
+        </div>
+        <Toggle
+          checked={takeover}
+          onChange={(v) => void toggleTakeover(v)}
+          label="接管桌面图标"
+          desc="隐藏系统图标，全部由「桌面」盒子展示；退出程序时自动恢复"
+        />
         <p className={styles.hint}>
-          箱子会直接显示在桌面：把桌面图标拖进箱子即收起（桌面网格不再显示），
-          拖出箱子或右键「移出分组」即放回桌面；拖标题栏移动、拖右下角缩放、双击图标打开。
-          开启接管后桌面图标全部由「桌面」盒子展示。
+          把桌面图标拖进箱子即收起，拖出箱子或右键「移出分组」即放回桌面；
+          拖标题栏移动、拖右下角缩放、<b>双击标题栏卷起/展开</b>、双击图标打开。
+          桌面空白处右键还提供「按类型整理」，一键把图片/文档/压缩包等收进同名收纳箱。
         </p>
         <div className={styles.row}>
-          <button onClick={() => void addGroup()}>新建收纳箱</button>
+          <button className={styles.btn} onClick={() => void addGroup()}>
+            新建收纳箱
+          </button>
         </div>
         <div className={styles.groupList}>
           {groups.map((g) => (
@@ -395,16 +477,26 @@ export function ControlPage() {
         </div>
       </section>
       <section className={styles.card}>
-        <h2>实验功能</h2>
-        <label className={styles.check}>
-          <input
-            type="checkbox"
-            checked={desktopMenuEnabled}
-            onChange={(e) => void toggleDesktopMenu(e.target.checked)}
-          />
-          桌面右键替换（拦截桌面右键显示 LuminaDesk 菜单，替代系统默认菜单）
-        </label>
+        <div className={styles.cardHead}>
+          <h2>实验功能</h2>
+        </div>
+        <Toggle
+          checked={desktopMenuEnabled}
+          onChange={(v) => void toggleDesktopMenu(v)}
+          label="桌面右键替换"
+          desc="拦截桌面右键，显示 LuminaDesk 菜单（含新建小组件）"
+        />
+        <Toggle
+          checked={quickHideEnabled}
+          onChange={(v) => void toggleQuickHide(v)}
+          label="双击桌面空白处隐藏内容"
+          desc="再次双击恢复；未开启时也可点击屏幕顶部「恢复」按钮"
+        />
+        <p className={styles.hint}>
+          忘记恢复方式时，可用托盘菜单「隐藏 / 显示桌面内容」兜底。
+        </p>
       </section>
+      </main>
     </div>
   );
 }

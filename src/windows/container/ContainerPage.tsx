@@ -11,13 +11,20 @@ import {
   groupAddItem,
   groupCreate,
   groupList,
+  groupUpdate,
   onEvent,
+  widgetsUpsert,
   type ContainerItem,
   type GroupEntry,
+  type WidgetKind,
 } from "../../lib/ipc";
 import { diagTick, shouldEnableDiag } from "../../lib/diag";
 import { setHitLock } from "../../lib/hitLock";
+import { defaultWidgetSize, placeWidgetAt, WIDGET_TITLES } from "../../lib/widgetLayout";
+import { tidyPlan } from "../../lib/tidy";
+import { newWidgetId } from "../control/widgetPanel";
 import { useDock } from "../../stores/dock";
+import { useGroupRename } from "../../stores/renameGroup";
 import {
   autoArrange,
   cellKey,
@@ -70,6 +77,8 @@ export function ContainerPage({ surface = "container" }: { surface?: "container"
   const [vw, setVw] = useState(() => window.innerWidth);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [groupSubmenu, setGroupSubmenu] = useState(false);
+  /** 空白处右键 → 「新建小组件」二级菜单是否展开 */
+  const [widgetSubmenu, setWidgetSubmenu] = useState(false);
 
   const dragRef = useRef<{
     startX: number;
@@ -147,9 +156,11 @@ export function ContainerPage({ surface = "container" }: { surface?: "container"
     return () => window.removeEventListener("resize", onResize);
   }, [active]);
 
-  // 图标懒加载（shell 图标 → base64，按路径缓存；失败不再重试）
+  // 图标懒加载（shell 图标 → base64，按路径缓存；失败不再重试）。
+  // 接管桌面时自由图标不渲染（收进「桌面」盒子，由 groups store 统一加载），
+  // 这里必须跳过，否则同一批图标会被重复提取一遍。
   useEffect(() => {
-    if (!active) return;
+    if (!active || takeover) return;
     let cancelled = false;
     for (const item of items) {
       if (icons.has(item.path) || iconErrors.has(item.path)) continue;
@@ -171,7 +182,7 @@ export function ContainerPage({ surface = "container" }: { surface?: "container"
     return () => {
       cancelled = true;
     };
-  }, [items, icons, iconErrors, active]);
+  }, [items, icons, iconErrors, active, takeover]);
 
   // 诊断滴答（S4 回归）：仅 ?diag=1（debug 构建自动携带）时每秒上报
   useEffect(() => {
@@ -240,6 +251,7 @@ export function ContainerPage({ surface = "container" }: { surface?: "container"
   const clearMenu = useCallback(() => {
     setMenu(null);
     setGroupSubmenu(false);
+    setWidgetSubmenu(false);
   }, []);
 
   // 每帧拖动只读这些最新值（避免闭包过期）
@@ -327,6 +339,34 @@ export function ContainerPage({ surface = "container" }: { surface?: "container"
     const rect = pageRef.current?.getBoundingClientRect();
     return { x: e.clientX - (rect?.left ?? 0), y: e.clientY - (rect?.top ?? 0) };
   }, []);
+
+  /**
+   * 按类型整理（小智/腾讯桌面整理的「一键整理」）：
+   * 只处理未归组的图标，同类合并进同名收纳箱，快捷方式等无法判定的保持原位。
+   */
+  const doTidy = useCallback(async () => {
+    const candidates = items.filter((it) => !assigned.has(it.path));
+    const plan = tidyPlan(candidates);
+    clearMenu();
+    if (plan.length === 0) return;
+    try {
+      let current = groups;
+      for (const bucket of plan) {
+        let group = current.find((g) => g.id !== DESKTOP_GROUP_ID && g.name === bucket.name);
+        if (!group) {
+          current = await groupCreate(bucket.name);
+          group = current.find((g) => g.id !== DESKTOP_GROUP_ID && g.name === bucket.name);
+        }
+        if (!group) continue;
+        // 合并已有成员，避免覆盖用户手动整理的结果
+        const merged = Array.from(new Set([...group.item_paths, ...bucket.paths]));
+        current = await groupUpdate({ ...group, item_paths: merged });
+      }
+      setGroups(current);
+    } catch (e) {
+      console.error("tidy by type failed", e);
+    }
+  }, [items, assigned, groups, clearMenu]);
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent, item?: ContainerItem) => {
@@ -503,6 +543,7 @@ export function ContainerPage({ surface = "container" }: { surface?: "container"
       const p = toLocal(e as unknown as React.PointerEvent);
       setMenu({ x: p.x, y: p.y, path: item?.path ?? null });
       setGroupSubmenu(false);
+      setWidgetSubmenu(false);
     },
     [toLocal],
   );
@@ -521,15 +562,49 @@ export function ContainerPage({ surface = "container" }: { surface?: "container"
   );
 
   const doGroupCreate = useCallback(async () => {
-    const name = window.prompt("收纳箱名称");
-    if (!name) return;
-    const gs = await groupCreate(name);
+    // 浮层为免激活窗口，window.prompt 不可靠：先按默认名创建，再让浮层内联命名
+    const before = new Set(groups.map((g) => g.id));
+    const gs = await groupCreate("收纳箱");
     setGroups(gs);
+    const created = gs.find((g) => !before.has(g.id));
+    if (!created) return;
     if (menu?.path) {
-      const g = gs.find((x) => x.name === name);
-      if (g) await doGroupAdd(g.id, menu.path);
+      await doGroupAdd(created.id, menu.path);
+      return;
     }
-  }, [menu, doGroupAdd]);
+    useGroupRename.getState().request(created.id);
+    clearMenu();
+  }, [groups, menu, doGroupAdd, clearMenu]);
+
+  /** 右键新建小组件：落点取指针位置并钳位到视口内，浮层订阅 widgets-changed 即时刷新 */
+  const doAddWidget = useCallback(
+    async (kind: WidgetKind) => {
+      if (!menu) return;
+      const size = defaultWidgetSize(kind);
+      const pos = placeWidgetAt(
+        menu.x + 16,
+        menu.y + 16,
+        size.w,
+        size.h,
+        window.innerWidth,
+        window.innerHeight,
+      );
+      clearMenu();
+      try {
+        await widgetsUpsert({
+          id: newWidgetId(kind),
+          kind,
+          ...pos,
+          ...size,
+          collapsed: false,
+          locked: false,
+        });
+      } catch (e) {
+        console.error("create widget failed", e);
+      }
+    },
+    [menu, clearMenu],
+  );
 
   // 壁纸层窗口完全不参与交互（系统 SHELLDLL_DefView 会吞掉点击），只保留诊断滴答
   if (!active) return null;
@@ -659,9 +734,31 @@ export function ContainerPage({ surface = "container" }: { surface?: "container"
               <button className={styles.menuItem} onClick={doAutoArrange}>
                 自动排列图标
               </button>
+              <button className={styles.menuItem} onClick={() => void doTidy()}>
+                按类型整理
+              </button>
               <button className={styles.menuItem} onClick={() => void doGroupCreate()}>
                 新建收纳箱…
               </button>
+              <button
+                className={styles.menuItem}
+                onClick={() => setWidgetSubmenu((v) => !v)}
+              >
+                新建小组件 ▸
+              </button>
+              {widgetSubmenu && (
+                <div className={styles.submenu}>
+                  {(Object.keys(WIDGET_TITLES) as WidgetKind[]).map((k) => (
+                    <button
+                      key={k}
+                      className={styles.menuItem}
+                      onClick={() => void doAddWidget(k)}
+                    >
+                      {WIDGET_TITLES[k]}
+                    </button>
+                  ))}
+                </div>
+              )}
               <button
                 className={styles.menuItem}
                 onClick={() => {

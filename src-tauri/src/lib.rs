@@ -6,6 +6,7 @@ mod desktop_layer;
 mod desktop_menu;
 mod events;
 mod fs_watch;
+mod media;
 mod persistence;
 mod session;
 mod shell_window;
@@ -43,17 +44,20 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     use tauri::tray::TrayIconBuilder;
     use tray_menu::{
         run_manual_heal, tray_action, TrayAction, MENU_HEAL_DESKTOP, MENU_LAYER_ATTACH,
-        MENU_OPEN_CONTROL, MENU_OPEN_LOGS, MENU_QUIT,
+        MENU_OPEN_CONTROL, MENU_OPEN_LOGS, MENU_QUIT, MENU_TOGGLE_DESKTOP,
     };
 
     let open = MenuItemBuilder::with_id(MENU_OPEN_CONTROL, "打开控制台").build(app)?;
     let attach = MenuItemBuilder::with_id(MENU_LAYER_ATTACH, "重新挂载桌面层").build(app)?;
+    let toggle_desktop =
+        MenuItemBuilder::with_id(MENU_TOGGLE_DESKTOP, "隐藏 / 显示桌面内容").build(app)?;
     let heal = MenuItemBuilder::with_id(MENU_HEAL_DESKTOP, "修复桌面残影").build(app)?;
     let logs = MenuItemBuilder::with_id(MENU_OPEN_LOGS, "打开日志目录").build(app)?;
     let quit = MenuItemBuilder::with_id(MENU_QUIT, "退出").build(app)?;
     let menu = MenuBuilder::new(app)
         .item(&open)
         .item(&attach)
+        .item(&toggle_desktop)
         .item(&heal)
         .item(&logs)
         .separator()
@@ -74,6 +78,14 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 if let Err(e) = desktop_layer::attach_container(app, "manual") {
                     log::warn!("manual attach failed: {e}");
                 }
+            }
+            TrayAction::ToggleDesktopContent => {
+                // 与双击桌面空白处同一事件：前端切换隐藏/显示（托盘兜底，避免忘记恢复方式）
+                use tauri::Emitter;
+                let _ = app.emit(
+                    events::DESKTOP_QUICK_HIDE,
+                    serde_json::json!({ "onDesktop": false }),
+                );
             }
             TrayAction::HealWallpaper => {
                 // 手动自愈：重设壁纸，清除容器异常退出烧进壁纸层的残影。
@@ -164,17 +176,28 @@ fn desktop_menu_set(app: AppHandle, enabled: bool) -> Result<bool, String> {
     let mut s = load_settings(&app);
     s.desktop_menu_enabled = enabled;
     save_settings(&app, &s)?;
-    if enabled {
-        desktop_menu::enable();
-    } else {
-        desktop_menu::disable();
-    }
+    // 右键菜单与双击隐藏共用同一鼠标钩子
+    desktop_menu::configure(s.desktop_menu_enabled, s.quick_hide_enabled);
     Ok(enabled)
 }
 
 #[tauri::command]
 fn desktop_menu_get(app: AppHandle) -> bool {
     load_settings(&app).desktop_menu_enabled
+}
+
+#[tauri::command]
+fn quick_hide_set(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let mut s = load_settings(&app);
+    s.quick_hide_enabled = enabled;
+    save_settings(&app, &s)?;
+    desktop_menu::configure(s.desktop_menu_enabled, s.quick_hide_enabled);
+    Ok(enabled)
+}
+
+#[tauri::command]
+fn quick_hide_get(app: AppHandle) -> bool {
+    load_settings(&app).quick_hide_enabled
 }
 
 /// 开机自启状态（HKCU Run 值是否指向当前 exe）
@@ -208,19 +231,69 @@ fn widgets_hit_lock(locked: bool) {
 #[tauri::command]
 fn widgets_set_active(window: tauri::Window, active: bool) {
     if let Ok(h) = window.hwnd() {
-        widgets_layer::set_active(
-            windows::Win32::Foundation::HWND(h.0 as *mut core::ffi::c_void),
-            active,
-        );
+        widgets_layer::set_active(windows::Win32::Foundation::HWND(h.0), active);
     }
 }
 
 /// 组件合并进容器模式已下线：容器挂在 WorkerW 壁纸层（桌面图标层之下），
 /// 全屏的 SHELLDLL_DefView 会吃掉所有点击，容器内组件只能看不能操作。
 /// 组件交互统一由 widgets-0 浮层窗口承载（见 widgets_layer.rs）。
+///
+/// 绑定当前进程到 JobObject（KILL_ON_JOB_CLOSE）：主进程退出时操作系统自动杀所有子进程，
+/// 防止 WebView2 残留锁住 userDataDir 导致下次启动报 0x800700AA。
+fn bind_job_object() -> Option<windows::Win32::Foundation::HANDLE> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        SetInformationJobObject,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, PROCESS_ALL_ACCESS};
+    use windows::core::PCWSTR;
+
+    unsafe {
+        let job = match CreateJobObjectW(None, PCWSTR::null()) {
+            Ok(h) => h,
+            Err(e) => {
+                log::warn!("JobObject 创建失败: {e}");
+                return None;
+            }
+        };
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if let Err(e) = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const std::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        ) {
+            log::warn!("SetInformationJobObject 失败: {e}");
+            let _ = CloseHandle(job);
+            return None;
+        }
+        let pid = GetCurrentProcessId();
+        let proc = match OpenProcess(PROCESS_ALL_ACCESS, false, pid) {
+            Ok(h) => h,
+            Err(e) => {
+                log::warn!("OpenProcess 失败: {e}");
+                let _ = CloseHandle(job);
+                return None;
+            }
+        };
+        if let Err(e) = AssignProcessToJobObject(job, proc) {
+            log::warn!("AssignProcessToJobObject 失败: {e}");
+            let _ = CloseHandle(job);
+            let _ = CloseHandle(proc);
+            return None;
+        }
+        let _ = CloseHandle(proc);
+        log::info!("JobObject 绑定成功（KILL_ON_JOB_CLOSE）");
+        Some(job)
+    }
+}
 
 pub fn run() {
-    let _app = tauri::Builder::default()
+    tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             // 第二实例：唤起已有控制窗口
@@ -228,17 +301,25 @@ pub fn run() {
                 log::error!("single-instance focus failed: {e}");
             }
         }))
-        .plugin(
+        .plugin({
+            // 日志目录改到 Roaming（LocalAppData\...\logs 实测写入失败，文件恒 0 字节）
+            let log_dir = std::path::PathBuf::from(
+                std::env::var("APPDATA").unwrap_or_default(),
+            )
+            .join("com.luminadesk.app")
+            .join("logs");
+            let _ = std::fs::create_dir_all(&log_dir);
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
                 .targets([
                     tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout),
-                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Folder {
+                        path: log_dir,
                         file_name: Some("luminadesk".into()),
                     }),
                 ])
-                .build(),
-        )
+                .build()
+        })
         .invoke_handler(tauri::generate_handler![
             ping,
             diag_tick,
@@ -247,6 +328,8 @@ pub fn run() {
             layer_detach_now,
             desktop_menu_set,
             desktop_menu_get,
+            quick_hide_set,
+            quick_hide_get,
             autostart_get,
             autostart_set,
             stats_subscribe,
@@ -286,9 +369,19 @@ pub fn run() {
             commands::notes_remove,
             commands::todos_list,
             commands::todos_upsert,
-            commands::todos_remove
+            commands::todos_remove,
+            media::media_get,
+            media::media_subscribe,
+            media::media_play_pause,
+            media::media_next,
+            media::media_previous
         ])
         .setup(|app| {
+            // 0. JobObject：主进程退出时自动杀死所有子进程（msedgewebview2 等）。
+            //    防止前一次强杀/崩溃后 WebView2 子进程残留锁住 userDataDir，
+            //    导致下次启动 create_container_window 报 0x800700AA。
+            let _job = bind_job_object();
+
             // 1. 隐藏 shell 监听窗口（TaskbarCreated/DisplayChange/SettingChange/PowerBroadcast）
             let rx = shell_window::spawn_shell_listener();
 
@@ -299,11 +392,24 @@ pub fn run() {
                 .spawn(move || desktop_layer::watchdog::run(handle, rx))?;
 
             // 3. 创建容器窗口（主显示器）+ 初始挂载
-            //    spike 修复 1：先 show 等 tao 一次性样式应用落定（1.5s），再 attach——实测零断裂
-            if desktop_layer::create_container_window(app.handle(), "container-0").is_none() {
-                log::error!("initial container window creation failed");
-                return Ok(());
-            }
+            //    P0 优化：容器改用纯 Win32 原生窗口（无 WebView2），不再有 0x800700AA 并发
+            //    初始化问题；保留重试以应对偶发的 CreateWindowExW 失败。
+            let mut retry = 0;
+            let _container = loop {
+                match desktop_layer::create_container_native(app.handle()) {
+                    Some(h) => break h,
+                    None if retry < 3 => {
+                        retry += 1;
+                        log::warn!("container build 失败，第 {retry}/3 次重试 (1s)...");
+                        std::thread::sleep(std::time::Duration::from_secs(1));
+                    }
+                    None => {
+                        log::error!("container build 3 次都失败，退出");
+                        app.handle().exit(1);
+                        return Ok(());
+                    }
+                }
+            };
             // 3.5 会话标记：上次是否异常退出，决定启动时是否需要壁纸自愈。
             //     正常重启跳过重绘，避免每次启动都触发壁纸闪烁。
             let dirty_exit = match app.path().app_data_dir().ok().as_deref() {
@@ -328,13 +434,9 @@ pub fn run() {
                 .name("layer-attach".into())
                 .spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(600));
-                    if let Some(w) = handle.get_webview_window(&desktop_layer::container_label()) {
-                        // 预挂载阶段需要真实 show 让 tao 一次性样式落定，但必须在 show
-                        // 之后立即清除框架样式/DWM 边框并停到屏外：否则 tao 重算样式时
-                        // 会把 WS_CAPTION 加回来，Win11 给全屏窗口画一圈边框
-                        // （用户可见的「启动时覆盖整个桌面的窗口边框」）
-                        let _ = w.set_position(tauri::PhysicalPosition::new(-32000, -32000));
-                        desktop_layer::prepare_pre_attach(&w);
+                    // 预挂载：show + 清框架 + 停屏外（原生窗口无 tao 样式重算，逻辑简化）
+                    if let Some(hwnd) = desktop_layer::container_hwnd(&handle) {
+                        desktop_layer::prepare_pre_attach(hwnd);
                     }
                     std::thread::sleep(std::time::Duration::from_millis(1500));
                     match desktop_layer::attach_container(&handle, "startup") {
@@ -374,11 +476,10 @@ pub fn run() {
             let handle = app.handle().clone();
             build_tray(&handle)?;
 
-            // 6. 桌面右键替换钩子线程（默认不安装钩子，设置开关后按需安装/卸载）
+            // 6. 桌面右键替换 + 双击空白隐藏：共用钩子线程（默认不安装，设置开关后按需安装/卸载）
             desktop_menu::init(app.handle().clone());
-            if load_settings(app.handle()).desktop_menu_enabled {
-                desktop_menu::enable();
-            }
+            let settings = load_settings(app.handle());
+            desktop_menu::configure(settings.desktop_menu_enabled, settings.quick_hide_enabled);
 
             // 7. 小组件层：组件固定走浮层窗口（合并进容器模式已下线，见上方注释）
             if let Err(e) = widgets_layer::create(app.handle()) {

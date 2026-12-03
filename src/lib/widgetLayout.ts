@@ -23,6 +23,7 @@ export const WIDGET_TITLES: Record<WidgetKind, string> = {
   cpuMem: "性能",
   notes: "便签",
   todo: "待办",
+  music: "音乐",
 };
 
 /** 各类型默认盒子尺寸（与 Rust default_size 对齐） */
@@ -38,6 +39,8 @@ export function defaultWidgetSize(kind: WidgetKind): { w: number; h: number } {
       return { w: 300, h: 240 };
     case "todo":
       return { w: 280, h: 360 };
+    case "music":
+      return { w: 280, h: 176 };
   }
 }
 
@@ -48,6 +51,8 @@ export function capsuleWidth(kind: WidgetKind): number {
       return 200;
     case "todo":
       return 272;
+    case "music":
+      return 200;
     default:
       return 172;
   }
@@ -69,5 +74,23 @@ export function clampWidgetSize(w: number, h: number): { w: number; h: number } 
   return {
     w: Math.min(MAX_BOX_SIZE, Math.max(MIN_BOX_W, Math.round(w))),
     h: Math.min(MAX_BOX_SIZE, Math.max(MIN_BOX_H, Math.round(h))),
+  };
+}
+
+/** 新建组件的非吸附落点：以指针为锚点，越界时收回视口内（保留 8px 边距） */
+export function placeWidgetAt(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  vw: number,
+  vh: number,
+): { x: number; y: number } {
+  const margin = 8;
+  const maxX = Math.max(margin, vw - w - margin);
+  const maxY = Math.max(margin, vh - h - margin);
+  return {
+    x: Math.min(maxX, Math.max(margin, Math.round(x))),
+    y: Math.min(maxY, Math.max(margin, Math.round(y))),
   };
 }

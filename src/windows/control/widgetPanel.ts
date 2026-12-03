@@ -7,6 +7,7 @@ export const WIDGET_KIND_LABELS: Record<WidgetKind, string> = {
   cpuMem: "CPU/内存",
   notes: "便签",
   todo: "待办",
+  music: "音乐",
 };
 
 /** 新增组件默认位置：按现有数量阶梯偏移，避免与现有组件完全重叠 */

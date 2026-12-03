@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
+import { type IconDragState } from "../../lib/iconDrag";
 import { itemsInOrder, orderItems } from "../../lib/iconOrder";
 import type { ContainerItem, GroupEntry } from "../../lib/ipc";
 import { DESKTOP_GROUP_ID, useGroups } from "../../stores/groups";
+import { useGroupRename } from "../../stores/renameGroup";
 import { IconBox } from "./IconBox";
 import { IconMenu, type MenuTarget } from "./IconMenu";
 import styles from "./IconBox.module.css";
@@ -10,15 +12,17 @@ import styles from "./IconBox.module.css";
  * 桌面图标层：
  * - 接管桌面时渲染全部盒子（内置「桌面」盒 + 自定义收纳箱）；
  * - 未接管时只渲染自定义收纳箱，未归组图标仍留在桌面自由网格。
+ * 盒内图标拖拽状态在此聚合，源盒与目标盒共享插入位/高亮。
  * 右键菜单挂在本层之上（全屏透明遮罩负责点击外部关闭）。
  */
 export function IconBoxes() {
   const enabled = useGroups((s) => s.enabled);
   const groups = useGroups((s) => s.groups);
   const items = useGroups((s) => s.items);
-  const moveItem = useGroups((s) => s.moveItem);
   const [menu, setMenu] = useState<MenuTarget | null>(null);
-  const [dragState, setDragState] = useState<{ path: string; from: string } | null>(null);
+  const [drag, setDrag] = useState<IconDragState | null>(null);
+  const renamingId = useGroupRename((s) => s.target);
+  const clearRename = useGroupRename((s) => s.clear);
   const closeMenu = useCallback(() => setMenu(null), []);
 
   useEffect(() => {
@@ -45,48 +49,34 @@ export function IconBoxes() {
   const openBoxMenu = (group: GroupEntry, x: number, y: number) =>
     setMenu({ kind: "box", x, y, group });
 
-  /** 从盒内拖出并落在盒子以外的桌面 → 移回桌面（自由网格/桌面盒） */
-  const onDesktopDrop = (e: React.DragEvent) => {
-    if (!e.dataTransfer.types.includes("application/x-lumina-icon")) return;
-    e.preventDefault();
-    try {
-      const payload = JSON.parse(
-        e.dataTransfer.getData("application/x-lumina-icon"),
-      ) as { path?: unknown; from?: unknown };
-      if (typeof payload.path === "string" && typeof payload.from === "string") {
-        if (payload.from !== DESKTOP_GROUP_ID) {
-          moveItem(payload.path, payload.from, DESKTOP_GROUP_ID);
-        }
-      }
-    } catch {
-      /* 非法载荷忽略 */
-    }
-    setDragState(null);
-  };
+  const onIconDragStart = (path: string, from: string) =>
+    setDrag({ path, from, over: from, index: null });
+
+  /** 仅当悬停目标/插入位变化时更新，避免每帧整层重渲染 */
+  const onIconDragMove = (over: string | null, index: number | null) =>
+    setDrag((d) => {
+      if (!d) return d;
+      if (d.over === over && d.index === index) return d;
+      return { ...d, over, index };
+    });
+
+  const onIconDragEnd = () => setDrag(null);
 
   return (
     <>
-      {/* 拖拽期间的全屏投放层：盒内图标拖到桌面空白处即移出分组 */}
-      {dragState && (
-        <div
-          className={styles.dropZone}
-          data-hit-region=""
-          onDragOver={(e) => {
-            if (!e.dataTransfer.types.includes("application/x-lumina-icon")) return;
-            e.preventDefault();
-            e.dataTransfer.dropEffect = "move";
-          }}
-          onDrop={onDesktopDrop}
-        />
-      )}
       <div className={styles.layer}>
         {visibleGroups.map((g) => (
           <IconBox
             key={g.id}
             group={g}
+            drag={drag}
+            renaming={renamingId === g.id}
+            onRenameEnd={clearRename}
             onItemMenu={openItemMenu}
             onBoxMenu={openBoxMenu}
-            onDragStateChange={setDragState}
+            onIconDragStart={(path) => onIconDragStart(path, g.id)}
+            onIconDragMove={onIconDragMove}
+            onIconDragEnd={onIconDragEnd}
             items={
               g.id === DESKTOP_GROUP_ID ? desktopItems : itemsInOrder(items, g.item_paths)
             }

@@ -1,19 +1,11 @@
-/* 控制窗口是普通窗口，允许随内容滚动，但需先清掉浏览器默认 8px 外边距：
-   否则 body 外边距 + .page 的 min-height:100vh 会让窗口始终多出可滚动高度（常驻竖滚动条） */
+/* 控制台：深色玻璃工作台。宽屏双列卡片，窄窗单列；滚动条常驻。 */
+
 html,
 body {
   margin: 0;
 }
 
-.page {
-  min-height: 100vh;
-  background: #10151f;
-  color: #e8f0ff;
-  padding: 24px;
-  box-sizing: border-box;
-}
-
-/* 控制台滚动条：WebView2 默认是自动隐藏的浮层滚动条，内容变长时几乎不可见；
+/* WebView2 默认是自动隐藏的浮层滚动条，内容变长时几乎不可见；
    这里显式定制为常驻细条，避免用户以为页面无法滚动 */
 html::-webkit-scrollbar {
   width: 10px;
@@ -35,71 +27,273 @@ html::-webkit-scrollbar-thumb:hover {
   background-clip: padding-box;
 }
 
-.page h1 {
-  font-size: 18px;
-  margin: 0 0 16px;
-}
-
-.card {
-  margin-bottom: 16px;
-  background: #0b0e15;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: 8px;
-  padding: 12px 16px;
+.page {
+  min-height: 100vh;
+  padding: 20px 24px 28px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  background:
+    radial-gradient(1200px 520px at 10% -12%, rgba(84, 122, 255, 0.18), transparent 62%),
+    radial-gradient(900px 420px at 100% 0%, rgba(56, 189, 248, 0.1), transparent 55%),
+    #0b0f17;
+  color: #e9eefb;
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
   font-size: 13px;
 }
 
-.card h2 {
-  font-size: 14px;
-  margin: 0 0 10px;
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.logo {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: linear-gradient(145deg, #6d8bff, #38bdf8);
+  color: #0b0f17;
+  font-size: 15px;
+  font-weight: 700;
+  box-shadow: 0 6px 18px rgba(72, 118, 255, 0.35);
+}
+
+.brand strong {
+  display: block;
+  font-size: 16px;
+  letter-spacing: 0.2px;
+}
+
+.subtitle {
+  font-size: 11.5px;
+  color: rgba(233, 238, 251, 0.5);
+}
+
+.statusChip {
+  max-width: 46%;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 11.5px;
+  color: rgba(233, 238, 251, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.span2 {
+  grid-column: span 2;
+}
+
+@media (max-width: 760px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+
+  .span2 {
+    grid-column: auto;
+  }
+}
+
+.card {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.02));
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  padding: 14px 16px 16px;
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.cardHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.cardHead h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+}
+
+.cardHint {
+  font-size: 11px;
+  color: rgba(233, 238, 251, 0.42);
 }
 
 .row {
   display: flex;
-  gap: 8px;
   align-items: center;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
-.row button,
-.check input {
-  cursor: pointer;
-}
-
-.row button {
+.btn,
+.btnPrimary,
+.btnGhost {
   padding: 6px 14px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  background: rgba(255, 255, 255, 0.1);
-  color: #e8f0ff;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.07);
+  color: #e9eefb;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    transform 0.1s ease;
 }
 
-.row button:disabled {
+.btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.btnPrimary {
+  background: linear-gradient(180deg, #5b7cff, #4169f0);
+  border-color: rgba(120, 150, 255, 0.6);
+}
+
+.btnPrimary:hover {
+  filter: brightness(1.06);
+}
+
+.btnGhost {
+  background: transparent;
+}
+
+.btnGhost:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.btn:active,
+.btnPrimary:active,
+.btnGhost:active {
+  transform: translateY(1px);
+}
+
+.btn:disabled,
+.btnPrimary:disabled,
+.btnGhost:disabled {
   opacity: 0.5;
-}
-
-.check {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  cursor: default;
 }
 
 .status {
-  background: #070a10;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 8px;
-  padding: 10px;
-  font-size: 12px;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(0, 0, 0, 0.28);
+  font-size: 11.5px;
+  line-height: 1.55;
   white-space: pre-wrap;
   /* 状态文本含长路径/长 hex 等无空格串，禁止撑出横向滚动条 */
   overflow-wrap: anywhere;
-  margin: 10px 0 0;
+  color: rgba(233, 238, 251, 0.66);
+}
+
+/* ---- 开关 ---- */
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  cursor: pointer;
+}
+
+.toggleInput {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+}
+
+.track {
+  position: relative;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  transition: background 0.18s ease;
+}
+
+.thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.18s ease;
+}
+
+.toggleInput:checked + .track {
+  background: linear-gradient(180deg, #5b7cff, #4169f0);
+}
+
+.toggleInput:checked + .track .thumb {
+  transform: translateX(16px);
+}
+
+.toggleInput:focus-visible + .track {
+  outline: 2px solid rgba(120, 150, 255, 0.6);
+  outline-offset: 2px;
+}
+
+.toggleText {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.35;
+}
+
+.toggleText em {
+  font-style: normal;
+  font-size: 11px;
+  color: rgba(233, 238, 251, 0.45);
 }
 
 .slider {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  padding: 8px 0 4px;
+}
+
+.slider input {
+  width: 100%;
+  accent-color: #5b7cff;
+}
+
+.hint {
+  margin: 8px 0 10px;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: rgba(233, 238, 251, 0.55);
 }
 
 /* ---- 组件管理 ---- */
@@ -108,28 +302,29 @@ html::-webkit-scrollbar-thumb:hover {
   display: flex;
   gap: 8px;
   align-items: center;
-  margin: 10px 0;
+  margin: 4px 0 10px;
 }
 
 .widgetAddRow select {
-  padding: 6px 8px;
+  padding: 6px 10px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  background: rgba(255, 255, 255, 0.1);
-  color: #e8f0ff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.07);
+  color: #e9eefb;
 }
 
-.widgetAddRow button,
-.widgetRemove {
+.widgetAddRow button {
   padding: 6px 14px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  background: rgba(255, 255, 255, 0.1);
-  color: #e8f0ff;
+  border-radius: 9px;
+  border: 1px solid rgba(120, 150, 255, 0.55);
+  background: linear-gradient(180deg, #5b7cff, #4169f0);
+  color: #fff;
+  font-size: 12.5px;
   cursor: pointer;
 }
 
-.widgetList {
+.widgetList,
+.groupList {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -139,46 +334,72 @@ html::-webkit-scrollbar-thumb:hover {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
 }
 
-.widgetKind {
-  width: 72px;
-  flex-shrink: 0;
+.widgetName {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e9eefb;
+  font-size: 12.5px;
+}
+
+.widgetName::placeholder {
+  color: rgba(233, 238, 251, 0.38);
+  font-style: italic;
 }
 
 .widgetField {
   display: flex;
   align-items: center;
   gap: 4px;
+  font-size: 11.5px;
+  color: rgba(233, 238, 251, 0.55);
 }
 
 .widgetField input {
   width: 56px;
-  padding: 4px 6px;
+  padding: 3px 6px;
   border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.08);
-  color: #e8f0ff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e9eefb;
 }
 
-.hint {
-  margin: 6px 0 10px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: rgba(232, 240, 255, 0.62);
+.widgetRemove {
+  margin-left: auto;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: rgba(233, 238, 251, 0.8);
+  font-size: 11.5px;
+  cursor: pointer;
 }
 
-.groupList {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 10px;
+.widgetRemove:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* 行内多个按钮：第一个靠右，其余紧随 */
+.widgetRow .widgetRemove + .widgetRemove,
+.groupRow .widgetRemove + .widgetRemove {
+  margin-left: 0;
 }
 
 .groupRow {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
 }
 
 .groupName {
@@ -186,13 +407,14 @@ html::-webkit-scrollbar-thumb:hover {
   min-width: 0;
   padding: 4px 8px;
   border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.08);
-  color: #e8f0ff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e9eefb;
 }
 
 .groupDefault {
-  padding: 6px 14px;
-  font-size: 11.5px;
-  color: rgba(232, 240, 255, 0.45);
+  margin-left: auto;
+  padding: 4px 10px;
+  font-size: 11px;
+  color: rgba(233, 238, 251, 0.42);
 }

@@ -18,6 +18,7 @@ export const DEFAULT_WIDGETS: WidgetConfig[] = [
   { id: "cpuMem", kind: "cpuMem", x: 1656, y: 232, w: 240, h: 160, collapsed: false, locked: false },
   { id: "notes", kind: "notes", x: 1300, y: 340, w: 300, h: 240, collapsed: false, locked: false },
   { id: "todo", kind: "todo", x: 1616, y: 400, w: 280, h: 360, collapsed: false, locked: false },
+  { id: "music", kind: "music", x: 1300, y: 592, w: 280, h: 176, collapsed: false, locked: false },
 ];
 
 interface WidgetsState {

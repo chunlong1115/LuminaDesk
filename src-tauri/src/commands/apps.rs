@@ -324,7 +324,7 @@ unsafe fn dib_to_rgba(bits: *const u8, w: u32, h: u32) -> Vec<u8> {
     let mut rgba = Vec::with_capacity(row * h as usize);
     for y in (0..h as usize).rev() {
         let start = y * row;
-        for px in raw[start..start + row].chunks_exact(4) {
+        for px in raw[start..start + row].as_chunks::<4>().0 {
             rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
         }
     }

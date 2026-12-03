@@ -6,6 +6,7 @@
 pub const MENU_OPEN_CONTROL: &str = "open-control";
 pub const MENU_LAYER_ATTACH: &str = "layer-attach";
 pub const MENU_HEAL_DESKTOP: &str = "heal-desktop";
+pub const MENU_TOGGLE_DESKTOP: &str = "toggle-desktop-content";
 pub const MENU_OPEN_LOGS: &str = "open-logs";
 pub const MENU_QUIT: &str = "quit";
 
@@ -15,6 +16,8 @@ pub enum TrayAction {
     OpenControl,
     AttachLayer,
     HealWallpaper,
+    /// 隐藏 / 显示全部桌面内容（与双击桌面空白处等价）
+    ToggleDesktopContent,
     OpenLogDir,
     Quit,
     /// 未知 id（新增项或旧菜单残留）：忽略
@@ -27,6 +30,7 @@ pub fn tray_action(id: &str) -> TrayAction {
         MENU_OPEN_CONTROL => TrayAction::OpenControl,
         MENU_LAYER_ATTACH => TrayAction::AttachLayer,
         MENU_HEAL_DESKTOP => TrayAction::HealWallpaper,
+        MENU_TOGGLE_DESKTOP => TrayAction::ToggleDesktopContent,
         MENU_OPEN_LOGS => TrayAction::OpenLogDir,
         MENU_QUIT => TrayAction::Quit,
         _ => TrayAction::Ignore,
@@ -54,6 +58,10 @@ mod tests {
         assert_eq!(tray_action(MENU_OPEN_CONTROL), TrayAction::OpenControl);
         assert_eq!(tray_action(MENU_LAYER_ATTACH), TrayAction::AttachLayer);
         assert_eq!(tray_action(MENU_HEAL_DESKTOP), TrayAction::HealWallpaper);
+        assert_eq!(
+            tray_action(MENU_TOGGLE_DESKTOP),
+            TrayAction::ToggleDesktopContent
+        );
         assert_eq!(tray_action(MENU_OPEN_LOGS), TrayAction::OpenLogDir);
         assert_eq!(tray_action(MENU_QUIT), TrayAction::Quit);
     }
@@ -70,6 +78,7 @@ mod tests {
             MENU_OPEN_CONTROL,
             MENU_LAYER_ATTACH,
             MENU_HEAL_DESKTOP,
+            MENU_TOGGLE_DESKTOP,
             MENU_OPEN_LOGS,
             MENU_QUIT,
         ];

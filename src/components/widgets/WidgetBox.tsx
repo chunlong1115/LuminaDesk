@@ -77,6 +77,14 @@ function KindIcon({ kind }: { kind: WidgetKind }) {
           <path d="M5.6 8.1l1.7 1.7 3.2-3.4" />
         </svg>
       );
+    case "music":
+      return (
+        <svg {...p}>
+          <path d="M6.2 12.2V3.8l5.6-1.2v8" />
+          <circle cx="4.6" cy="12.2" r="1.7" />
+          <circle cx="10.2" cy="10.8" r="1.7" />
+        </svg>
+      );
   }
 }
 
@@ -210,6 +218,7 @@ export function WidgetBox({
       style={{ left: shown.x, top: shown.y, width: outerW, height: outerH }}
       data-hit-region=""
       data-widget-id={config.id}
+      data-kind={config.kind}
       onPointerDown={(e) => {
         if (isInteractive(e.target)) return;
         begin(e, "move");
@@ -227,7 +236,9 @@ export function WidgetBox({
           <span className={styles.capsuleIcon}>
             <KindIcon kind={config.kind} />
           </span>
-          <span className={styles.capsuleTitle}>{WIDGET_TITLES[config.kind]}</span>
+          <span className={styles.capsuleTitle}>
+            {config.name ?? WIDGET_TITLES[config.kind]}
+          </span>
           <svg
             className={styles.capsuleChevron}
             width="12"

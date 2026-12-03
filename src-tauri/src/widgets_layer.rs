@@ -12,18 +12,22 @@
 //! 建窗后再显式 SetWindowPos 到物理屏幕矩形（见 create 内注释）。
 //! Win32 交互路径不做单测（与 host/attach 同约定），纯判定函数有单测，其余人工 E2E。
 
+use std::sync::atomic::{AtomicIsize, Ordering};
+
 use tauri::{AppHandle, Manager};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
-    GWL_STYLE, HTTRANSPARENT, HWND_BOTTOM, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WINDOWPOS, WM_KILLFOCUS, WM_NCCALCSIZE,
-    WM_NCHITTEST, WM_STYLECHANGED, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW,
+    GetClassNameW, GetShellWindow, GetSystemMetrics, GetTopWindow, GetWindow, GetWindowLongPtrW,
+    GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT, GW_HWNDPREV,
+    HTTRANSPARENT, HWND_BOTTOM, HWND_TOP, SC_MINIMIZE, SIZE_MINIMIZED, SM_CXSCREEN, SM_CYSCREEN,
+    STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WINDOWPOS, WM_KILLFOCUS, WM_NCCALCSIZE, WM_NCHITTEST,
+    WM_SIZE, WM_STYLECHANGED, WM_STYLECHANGING, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
-use crate::desktop_layer::DESKTOP_LAYER_ARGS;
 use crate::utils::dpi::physical_to_logical;
 use crate::utils::hit_test;
 use crate::window_assembly::{
@@ -32,6 +36,10 @@ use crate::window_assembly::{
 
 /// 浮层窗口 label（v1 主显示器；多显示器拓扑属后续任务）
 pub const WIDGETS_LABEL: &str = "widgets-0";
+
+/// 桌面带修复期间的 z 序放行开关：ensure_desktop_band 主动把浮层插到壁纸宿主
+/// 正上方时必须让 WM_WINDOWPOSCHANGING 守卫放行，否则会被强制置底形成死循环
+static BAND_RAISE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// WM_WINDOWPOSCHANGING 守卫判定：凡未声明 SWP_NOZORDER 且目标不是 HWND_BOTTOM 的
 /// z 序调整一律强制置底——窗口必须永远留在桌面带（抬顶会把透明区点击透传引向其上方
@@ -100,7 +108,7 @@ pub fn create(app: &AppHandle) -> Result<(), String> {
     .skip_taskbar(true)
     .resizable(false)
     .visible(false)
-    .additional_browser_args(DESKTOP_LAYER_ARGS)
+    .additional_browser_args(&crate::desktop_layer::webview_args_for(app, "widgets"))
     .build()
     .map_err(|e| e.to_string())?;
     let hwnd = HWND(w.hwnd().map_err(|e| e.to_string())?.0);
@@ -148,6 +156,128 @@ pub fn create(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// 读取窗口类名（失败返回空串）
+fn class_name(hwnd: HWND) -> String {
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(hwnd, &mut buf) };
+    if n <= 0 {
+        String::new()
+    } else {
+        String::from_utf16_lossy(&buf[..n as usize])
+    }
+}
+
+/// 桌面壁纸宿主：explorer 的 WorkerW / Progman。
+/// 类名读不到时（受限令牌下 GetClassName 可能失败）回退为
+/// 「与 Progman 同进程 + 覆盖整屏」判定。
+fn is_desktop_host(hwnd: HWND) -> bool {
+    if matches!(class_name(hwnd).as_str(), "WorkerW" | "Progman") {
+        return true;
+    }
+    unsafe {
+        let shell = GetShellWindow();
+        if shell.0.is_null() || shell == hwnd {
+            return false;
+        }
+        let mut a = 0u32;
+        let mut b = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut a));
+        GetWindowThreadProcessId(shell, Some(&mut b));
+        if a == 0 || a != b {
+            return false;
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(hwnd, &mut r).is_err() {
+            return false;
+        }
+        let sw = GetSystemMetrics(SM_CXSCREEN);
+        let sh = GetSystemMetrics(SM_CYSCREEN);
+        (r.right - r.left) >= sw && (r.bottom - r.top) >= sh
+    }
+}
+
+/// 自顶向下第一个可见的壁纸宿主（Win+D 时它会被提到普通窗口之上）
+fn topmost_desktop_host() -> Option<HWND> {
+    unsafe {
+        let mut h = GetTopWindow(None).ok()?;
+        loop {
+            if IsWindowVisible(h).as_bool() && is_desktop_host(h) {
+                return Some(h);
+            }
+            h = GetWindow(h, GW_HWNDNEXT).ok()?;
+        }
+    }
+}
+
+/// a 是否位于 b 之上（沿 b 的 z 序向上查找）
+fn is_above(a: HWND, b: HWND) -> bool {
+    unsafe {
+        let mut h = GetWindow(b, GW_HWNDPREV).unwrap_or_default();
+        while !h.0.is_null() {
+            if h == a {
+                return true;
+            }
+            h = GetWindow(h, GW_HWNDPREV).unwrap_or_default();
+        }
+    }
+    false
+}
+
+/// 让浮层始终留在桌面带：可见 + 紧贴壁纸宿主之上。
+/// Win+D（显示桌面）不是最小化窗口，而是把 explorer 的 WorkerW/Progman
+/// 提到普通窗口之上——浮层仍留 z 序底部就会整层被壁纸盖住（实测）。
+/// 故每次校验：壁纸宿主若高于浮层，就把浮层插到宿主正上方
+/// （宿主 z 序前一个窗口之下），既不被壁纸遮住，也不盖住普通窗口；
+/// 同时兜底恢复被隐藏/最小化的窗口。
+pub fn ensure_desktop_band(app: &AppHandle) {
+    let Some(w) = app.get_webview_window(WIDGETS_LABEL) else {
+        return;
+    };
+    let Ok(h) = w.hwnd() else { return };
+    let hwnd = HWND(h.0);
+    unsafe {
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        let Some(host) = topmost_desktop_host() else {
+            return;
+        };
+        // 宿主变化时记一次日志（500ms 轮询不能刷屏）
+        static LAST_HOST: AtomicIsize = AtomicIsize::new(0);
+        let hv = host.0 as isize;
+        if LAST_HOST.swap(hv, Ordering::SeqCst) != hv {
+            log::info!(
+                "widgets band: desktop host=0x{hv:X} class='{}' above={}",
+                class_name(host),
+                is_above(host, hwnd)
+            );
+        }
+        if !is_above(host, hwnd) {
+            return;
+        }
+        // 宿主被提到浮层之上：插到宿主正上方（插在「宿主上面那个窗口」之下）；
+        // 期间放行 WM_WINDOWPOSCHANGING 守卫，否则会被强制置底形成死循环
+        let prev = GetWindow(host, GW_HWNDPREV).unwrap_or_default();
+        let after = if prev.0.is_null() { HWND_TOP } else { prev };
+        BAND_RAISE.store(true, Ordering::SeqCst);
+        let r = SetWindowPos(
+            hwnd,
+            Some(after),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+        );
+        BAND_RAISE.store(false, Ordering::SeqCst);
+        log::info!(
+            "widgets layer: raised above desktop host 0x{:X} ok={}",
+            host.0 as isize,
+            r.is_ok()
+        );
+    }
+}
+
 /// 主显示器工作区（物理像素，已扣除任务栏）；取不到或尺寸非法时返回 None。
 fn primary_work_area() -> Option<(i32, i32, i32, i32)> {
     use windows::Win32::Foundation::RECT;
@@ -184,7 +314,27 @@ unsafe extern "system" fn wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    if msg == WM_NCCALCSIZE {
+    if msg == WM_SYSCOMMAND && (wparam.0 as u32 & 0xFFF0) == SC_MINIMIZE {
+        // 拒绝最小化：桌面浮层不属于「普通窗口」，Win+D / 最小化全部窗口的
+        // 系统广播会把它压成最小化态，表现为整层桌面组件突然消失
+        return LRESULT(0);
+    } else if msg == WM_SIZE && wparam.0 as u32 == SIZE_MINIMIZED {
+        // 兜底：部分路径直接 ShowWindow(SW_MINIMIZE) 不经过 WM_SYSCOMMAND。
+        // 免激活还原（SW_SHOWNOACTIVATE 不抢焦点）并压回桌面带 z 序
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_BOTTOM),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            );
+        }
+        return LRESULT(0);
+    } else if msg == WM_NCCALCSIZE {
         // 整窗即客户区（直接返回 0，不转发 tao）：tao 对 undecorated 顶层窗口
         // 默认开 decoration_shadow（PlatformSpecific 默认 true，tauri 未暴露关闭
         // 入口），其 WM_NCCALCSIZE 会把 client 按 calculate_insets_for_dpi 内缩
@@ -208,7 +358,9 @@ unsafe extern "system" fn wnd_proc(
     } else if msg == WM_WINDOWPOSCHANGING {
         // 守卫：拦截一切非置底的 z 序调整（防第三方/框架 SetWindowPos 抬窗）
         let wp = unsafe { &mut *(lparam.0 as *mut WINDOWPOS) };
-        if force_bottom_on_change(wp.flags.0, wp.hwndInsertAfter.0 as isize) {
+        if force_bottom_on_change(wp.flags.0, wp.hwndInsertAfter.0 as isize)
+            && !BAND_RAISE.load(Ordering::SeqCst)
+        {
             wp.hwndInsertAfter = HWND_BOTTOM;
         }
     } else if msg == WM_STYLECHANGING && wparam.0 != 0 {

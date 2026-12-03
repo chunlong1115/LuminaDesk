@@ -7,14 +7,6 @@
   pointer-events: none;
 }
 
-/* 盒内图标拖拽期间的全屏投放层：位于盒子之下，只承接空白桌面 */
-.dropZone {
-  position: fixed;
-  inset: 0;
-  z-index: 3;
-  pointer-events: auto;
-}
-
 /* 右键菜单层：盖在组件层之上，包含全屏点击遮罩 */
 .menuLayer {
   position: fixed;
@@ -112,6 +104,22 @@
   text-overflow: ellipsis;
 }
 
+/* 标题内联重命名输入框 */
+.titleInput {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 5px;
+  outline: 1px solid rgba(90, 162, 255, 0.65);
+  background: rgba(10, 12, 16, 0.55);
+  color: #eef2f8;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
 .count {
   flex: 0 0 auto;
   font-size: 10.5px;
@@ -130,6 +138,44 @@
   cursor: pointer;
   opacity: 0;
   transition: opacity 0.12s ease;
+}
+
+/* 卷起/展开按钮：默认悬停显形，卷起态常显提示可展开 */
+.rollBtn {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 0.12s ease,
+    background 0.12s ease;
+}
+
+.box:hover .rollBtn,
+.rolled .rollBtn {
+  opacity: 1;
+}
+
+.rollBtn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+/* 卷起态（Fences Roll up）：仅保留标题栏，网格与缩放手柄隔离 */
+.rolled .grid,
+.rolled .resize {
+  display: none;
+}
+
+.rolled .header {
+  border-bottom: none;
 }
 
 .box:hover .lockBtn {
@@ -197,21 +243,23 @@
   outline-offset: -1px;
 }
 
-/* 原生拖拽使用的轻量幽灵图，移出视口避免影响布局；略微抬升增强抓取感 */
+/* 原生拖拽使用的轻量幽灵图：跟随指针（transform 由 rAF 直写） */
 .dragGhost {
   position: fixed;
-  left: -1000px;
-  top: -1000px;
+  left: 0;
+  top: 0;
+  z-index: 60;
   box-sizing: border-box;
   margin: 0;
   border-radius: 10px;
   pointer-events: none;
+  transform: translate3d(-1000px, -1000px, 0);
   background: linear-gradient(180deg, rgba(52, 60, 74, 0.92), rgba(29, 33, 41, 0.94));
   box-shadow:
     0 0 0 1px rgba(90, 162, 255, 0.35),
     0 16px 32px rgba(0, 0, 0, 0.42);
   opacity: 0.96;
-  transform: rotate(2.5deg) scale(1.06);
+  transform-origin: center;
 }
 
 /* 插入位指示：蓝色胶囊条，出现时轻微展开 */
@@ -346,9 +394,5 @@
   .dropBefore::before,
   .dropAfter::after {
     animation: none;
-  }
-
-  .dragGhost {
-    transform: none;
   }
 }

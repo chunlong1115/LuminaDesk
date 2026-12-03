@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 import { newWidgetId, nextWidgetPos, parsePos, WIDGET_KIND_LABELS } from "./widgetPanel";
 
 describe("WIDGET_KIND_LABELS 类型覆盖", () => {
-  it("五种组件齐备", () => {
+  it("六种组件齐备", () => {
     expect(Object.keys(WIDGET_KIND_LABELS).sort()).toEqual([
       "clock",
       "cpuMem",
       "date",
+      "music",
       "notes",
       "todo",
     ]);

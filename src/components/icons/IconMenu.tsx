@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { ContainerItem, GroupEntry } from "../../lib/ipc";
 import { useDock } from "../../stores/dock";
 import { DESKTOP_GROUP_ID, useGroups } from "../../stores/groups";
+import { useGroupRename } from "../../stores/renameGroup";
 import styles from "./IconMenu.module.css";
 
 export type MenuTarget =
@@ -163,12 +164,28 @@ export function IconMenu({ target, onClose }: { target: MenuTarget; onClose: () 
         {group.locked ? "解锁位置" : "锁定位置"}
       </button>
       <div className={styles.sep} />
+      {group.id !== DESKTOP_GROUP_ID && (
+        <button
+          type="button"
+          className={styles.row}
+          role="menuitem"
+          onClick={() => {
+            useGroupRename.getState().request(group.id);
+            onClose();
+          }}
+        >
+          重命名
+        </button>
+      )}
       <button
         type="button"
         className={styles.row}
         role="menuitem"
         onClick={() => {
-          void createGroup("收纳箱");
+          // 新建后立即进入内联命名，避免固定叫「收纳箱」
+          void createGroup("收纳箱").then((created) => {
+            if (created) useGroupRename.getState().request(created.id);
+          });
           onClose();
         }}
       >

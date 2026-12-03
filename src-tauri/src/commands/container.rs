@@ -1,24 +1,32 @@
 //! 容器命令：桌面项只读列表、虚拟移动（不改文件）、布局持久化、打开/定位、虚拟分组。
 
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
-use windows::core::{w, PCWSTR};
+use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, SelectObject, BITMAPINFO,
-    BITMAPINFOHEADER, DIB_RGB_COLORS,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
+    BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
 };
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED, STGM_READ,
+};
+use windows::Win32::UI::Controls::IImageList;
 use windows::Win32::UI::Shell::{
-    FOLDERID_Desktop, SHGetFileInfoW, SHGetKnownFolderPath, KF_FLAG_DEFAULT, SHFILEINFOW,
-    SHGFI_ICON, SHGFI_SMALLICON,
+    FOLDERID_Desktop, IShellLinkW, SHGetFileInfoW, SHGetImageList, SHGetKnownFolderPath, ShellLink,
+    GIL_FORSHELL, KF_FLAG_DEFAULT, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SYSICONINDEX,
+    SHIL_JUMBO,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DrawIconEx, FindWindowExW, ShowWindow, DI_NORMAL, SW_HIDE, SW_SHOW,
+    DestroyIcon, DrawIconEx, FindWindowExW, ShowWindow, DI_NORMAL, HICON, SW_HIDE, SW_SHOW,
 };
 
 use crate::persistence::{atomic_write, load_with_fallback};
@@ -151,7 +159,7 @@ fn list_desktop() -> Result<Vec<ContainerItem>, String> {
                 .unwrap_or(0),
         });
     }
-    items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    items.sort_by_key(|a| a.name.to_lowercase());
     Ok(items)
 }
 
@@ -655,41 +663,91 @@ pub fn heal_desktop_icons_on_startup(app: &AppHandle) {
     }
 }
 
-// ---- 图标提取（shell 图标 → 32x32 PNG base64） ----
+// ---- 图标提取（shell 高清图标 → PNG base64） ----
 
-#[tauri::command]
-pub fn container_icon(path: String) -> Result<String, String> {
-    let r = icon_png_base64(&path);
-    match &r {
-        Ok(b64) => log::info!("icon ok: {path} len={}", b64.len()),
-        Err(e) => log::warn!("icon fail: {path}: {e}"),
-    }
-    r
+/// 输出 PNG 边长：图标在 UI 中以 32~34 CSS px 显示，125%~200% 缩放下
+/// 最多约 68 物理像素，128 留足余量（高分屏不发虚）
+const ICON_OUT: usize = 128;
+
+/// 是否快捷方式（.lnk）：直接取 .lnk 自身图标会带快捷方式箭头角标
+fn is_shortcut(path: &str) -> bool {
+    path.len() >= 4 && path.as_bytes()[path.len() - 4..].eq_ignore_ascii_case(b".lnk")
 }
 
-fn icon_png_base64(path: &str) -> Result<String, String> {
+/// 解析 .lnk 的真实目标路径（失败返回 None）。
+/// COM 需在调用线程初始化：Tauri command 跑在运行时工作线程，未必已初始化，
+/// 这里按需 CoInitializeEx；S_FALSE 同样需要配对 CoUninitialize。
+/// RPC_E_CHANGED_MODE（线程已以其它模式初始化）视为可用但不配对反初始化。
+fn resolve_shortcut_target(path: &str) -> Option<String> {
     unsafe {
-        let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
+        let inited = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let out = (|| -> Option<String> {
+            let link: IShellLinkW = CoCreateInstance(
+                &ShellLink,
+                None::<&windows::core::IUnknown>,
+                CLSCTX_INPROC_SERVER,
+            )
+            .ok()?;
+            let pf: IPersistFile = link.cast().ok()?;
+            let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
+            pf.Load(PCWSTR(wide.as_ptr()), STGM_READ).ok()?;
+            let mut buf = [0u16; 512];
+            link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            (len > 0).then(|| String::from_utf16_lossy(&buf[..len]))
+        })();
+        if inited {
+            CoUninitialize();
+        }
+        out
+    }
+}
+
+/// 取高清图标句柄：优先 256px 系统图像列表（JUMBO），
+/// 失败回退 32px 大图标。返回的 HICON 由调用方 DestroyIcon。
+fn load_icon(wide: &[u16]) -> Option<HICON> {
+    unsafe {
+        if let Ok(list) = SHGetImageList::<IImageList>(SHIL_JUMBO as i32) {
+            let mut info = SHFILEINFOW::default();
+            let r = SHGetFileInfoW(
+                PCWSTR(wide.as_ptr()),
+                windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(0),
+                Some(&mut info),
+                std::mem::size_of::<SHFILEINFOW>() as u32,
+                SHGFI_SYSICONINDEX,
+            );
+            if r != 0 {
+                if let Ok(hicon) = list.GetIcon(info.iIcon, GIL_FORSHELL) {
+                    if !hicon.0.is_null() {
+                        return Some(hicon);
+                    }
+                }
+            }
+        }
         let mut info = SHFILEINFOW::default();
-        // 返回 0 表示失败（成功返回 hIcon 相关标志位；用 SHGFI_ICON 时非零即可）
         let r = SHGetFileInfoW(
             PCWSTR(wide.as_ptr()),
             windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(0),
             Some(&mut info),
             std::mem::size_of::<SHFILEINFOW>() as u32,
-            SHGFI_ICON | SHGFI_SMALLICON,
+            SHGFI_ICON | SHGFI_LARGEICON,
         );
         if r == 0 || info.hIcon.0.is_null() {
-            log::warn!("icon: SHGetFileInfoW failed for {path}");
-            return Err("SHGetFileInfoW failed".into());
+            None
+        } else {
+            Some(HICON(info.hIcon.0))
         }
-        let hicon = windows::Win32::UI::WindowsAndMessaging::HICON(info.hIcon.0);
+    }
+}
 
-        const S: usize = 32;
+/// HICON → PNG 字节（32bpp DIB，BGRA bottom-up → RGBA top-down）
+fn render_icon_png(hicon: HICON) -> Result<Vec<u8>, String> {
+    let s = ICON_OUT;
+    unsafe {
         let header = BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: S as i32,
-            biHeight: S as i32, // bottom-up（GDI 绘制不支持 top-down DIB——实测画不上去）
+            biWidth: s as i32,
+            biHeight: s as i32, // bottom-up（GDI 绘制不支持 top-down DIB——实测画不上去）
             biPlanes: 1,
             biBitCount: 32,
             biCompression: 0, // BI_RGB
@@ -705,35 +763,183 @@ fn icon_png_base64(path: &str) -> Result<String, String> {
         let hbm = CreateDIBSection(Some(memdc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
             .map_err(|e| format!("CreateDIBSection: {e}"))?;
         // 清底（DIB 初始内容未定义，防垃圾背景）
-        std::ptr::write_bytes(bits as *mut u8, 0, S * S * 4);
+        std::ptr::write_bytes(bits as *mut u8, 0, s * s * 4);
         let old = SelectObject(memdc, hbm.into());
         // 清底 + 绘制图标
-        let _ = DrawIconEx(memdc, 0, 0, hicon, S as i32, S as i32, 0, None, DI_NORMAL);
+        let _ = DrawIconEx(memdc, 0, 0, hicon, s as i32, s as i32, 0, None, DI_NORMAL);
         // 注意：DIB section 是直写缓冲，DrawIconEx 后 bits 已含内容；
         // 不要调用 GetDIBits 读回（实测会清零 DIB 自身缓冲——未定义行为）
         // BGRA(bottom-up) → RGBA(top-down)：按行从底到顶翻转
-        let raw = std::slice::from_raw_parts(bits as *const u8, S * S * 4);
-        let mut rgba = Vec::with_capacity(S * S * 4);
-        for row in (0..S).rev() {
-            let start = row * S * 4;
-            for px in raw[start..start + S * 4].chunks_exact(4) {
+        let raw = std::slice::from_raw_parts(bits as *const u8, s * s * 4);
+        let mut rgba = Vec::with_capacity(s * s * 4);
+        for row in (0..s).rev() {
+            let start = row * s * 4;
+            for px in raw[start..start + s * 4].as_chunks::<4>().0 {
                 rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
             }
         }
         SelectObject(memdc, old);
         let _ = DeleteObject(hbm.into());
         let _ = DeleteDC(memdc);
+        let _ = ReleaseDC(None, hdc);
 
-        let img = image::RgbaImage::from_raw(S as u32, S as u32, rgba).ok_or_else(|| {
-            log::warn!("icon: RgbaImage::from_raw failed for {path}");
-            "RgbaImage::from_raw failed".to_string()
-        })?;
+        let img = image::RgbaImage::from_raw(s as u32, s as u32, rgba)
+            .ok_or_else(|| "RgbaImage::from_raw failed".to_string())?;
         let mut out = std::io::Cursor::new(Vec::new());
         img.write_to(&mut out, image::ImageFormat::Png)
             .map_err(|e| e.to_string())?;
-        Ok(base64::engine::general_purpose::STANDARD.encode(out.into_inner()))
+        Ok(out.into_inner())
     }
 }
+
+// ---- 图标缓存：进程内 LRU + 磁盘（按路径+修改时间+大小失效） ----
+
+/// 进程内缓存上限（条）：128px PNG base64 约 6~20KB，256 条约几 MB
+const ICON_MEM_LIMIT: usize = 256;
+
+type IconMemCache = Mutex<(HashMap<String, String>, VecDeque<String>)>;
+
+fn icon_mem_cache() -> &'static IconMemCache {
+    static CACHE: OnceLock<IconMemCache> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new((HashMap::new(), VecDeque::new())))
+}
+
+fn mem_get(key: &str) -> Option<String> {
+    let Ok(mut guard) = icon_mem_cache().lock() else {
+        return None;
+    };
+    let hit = guard.0.get(key).cloned();
+    if hit.is_some() {
+        // 命中提到队尾（真正的 LRU：淘汰最久未用的）
+        if let Some(pos) = guard.1.iter().position(|k| k == key) {
+            guard.1.remove(pos);
+        }
+        guard.1.push_back(key.to_string());
+    }
+    hit
+}
+
+fn mem_put(key: String, value: String) {
+    let Ok(mut guard) = icon_mem_cache().lock() else {
+        return;
+    };
+    if guard.0.insert(key.clone(), value).is_none() {
+        guard.1.push_back(key);
+        while guard.1.len() > ICON_MEM_LIMIT {
+            if let Some(old) = guard.1.pop_front() {
+                guard.0.remove(&old);
+            }
+        }
+    }
+}
+
+fn fnv1a64(bytes: &[u8], seed: u64) -> u64 {
+    let mut h = seed;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+/// 纯函数：图标缓存键（路径 + 修改时间纳秒 + 文件大小，任一变化即失效），
+/// 输出 32 位十六进制串直接用作 PNG 文件名
+pub(crate) fn icon_cache_key(path: &str, modified_nanos: u128, size: u64) -> String {
+    let a = fnv1a64(path.as_bytes(), 0xcbf29ce484222325);
+    let stamp = format!("{modified_nanos}:{size}");
+    let b = fnv1a64(stamp.as_bytes(), 0x9e3779b97f4a7c15);
+    format!("{a:016x}{b:016x}")
+}
+
+/// 文件修改时间（纳秒）与大小；路径不存在/取不到时返回 (0, 0)
+fn file_stamp(path: &str) -> (u128, u64) {
+    fs::metadata(path)
+        .ok()
+        .map(|m| {
+            let modified = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            (modified, m.len())
+        })
+        .unwrap_or((0, 0))
+}
+
+/// 图标磁盘缓存目录（app_data/icon-cache），失败返回 None（不阻塞图标提取）
+fn icon_cache_dir(app: &AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_data_dir().ok()?.join("icon-cache");
+    fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+#[tauri::command]
+pub fn container_icon(app: AppHandle, path: String) -> Result<String, String> {
+    let r = icon_cached_base64(&app, &path);
+    match &r {
+        Ok(b64) => log::debug!("icon ok: {path} len={}", b64.len()),
+        Err(e) => log::warn!("icon fail: {path}: {e}"),
+    }
+    r
+}
+
+/// 带缓存的图标获取：内存 → 磁盘 → shell 提取后回填两级缓存。
+/// 桌面刷新、多个渲染入口重复请求同一路径时不再重复跑 shell/COM 提取。
+fn icon_cached_base64(app: &AppHandle, path: &str) -> Result<String, String> {
+    let (modified, size) = file_stamp(path);
+    let key = icon_cache_key(path, modified, size);
+    if let Some(hit) = mem_get(&key) {
+        return Ok(hit);
+    }
+    let cache_file = icon_cache_dir(app).map(|d| d.join(format!("{key}.png")));
+    if let Some(file) = &cache_file {
+        if let Ok(bytes) = fs::read(file) {
+            if bytes.len() > 32 {
+                let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                mem_put(key, b64.clone());
+                log::debug!("icon cache hit(disk): {path}");
+                return Ok(b64);
+            }
+        }
+    }
+    let png = icon_png_bytes(path)?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+    mem_put(key, b64.clone());
+    if let Some(file) = cache_file {
+        // 缓存写入失败不影响本次返回（下次再提取即可）
+        if let Err(e) = fs::write(&file, &png) {
+            log::debug!("icon cache write failed: {e}");
+        }
+    }
+    Ok(b64)
+}
+
+fn icon_png_bytes(path: &str) -> Result<Vec<u8>, String> {
+    // 快捷方式解析真实目标后取图标：既去掉箭头角标，也能拿到目标的 256px 大图
+    let source = if is_shortcut(path) {
+        match resolve_shortcut_target(path) {
+            Some(t) if !t.is_empty() => {
+                log::debug!("icon: shortcut {path} -> {t}");
+                t
+            }
+            _ => path.to_string(),
+        }
+    } else {
+        path.to_string()
+    };
+    let wide: Vec<u16> = source.encode_utf16().chain([0]).collect();
+    let hicon = load_icon(&wide).ok_or_else(|| {
+        log::warn!("icon: load_icon failed for {source}");
+        "icon not found".to_string()
+    })?;
+    let out = render_icon_png(hicon);
+    unsafe {
+        let _ = DestroyIcon(hicon);
+    }
+    out
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -766,6 +972,26 @@ mod tests {
             locked: false,
             item_paths: Vec::new(),
         }
+    }
+
+    #[test]
+    fn shortcut_extension_detection() {
+        assert!(is_shortcut("C:\\Users\\a\\Desktop\\微信.lnk"));
+        assert!(is_shortcut("C:\\x.LNK"));
+        assert!(!is_shortcut("C:\\x.txt"));
+        assert!(!is_shortcut("C:\\x.lnk.bak"));
+        assert!(!is_shortcut("lnk"));
+    }
+
+    #[test]
+    fn icon_cache_key_invalidation() {
+        let base = icon_cache_key("C:\\a.lnk", 123, 456);
+        assert_eq!(base.len(), 32);
+        assert_eq!(base, icon_cache_key("C:\\a.lnk", 123, 456));
+        // 路径 / 修改时间 / 大小任一变化都换键
+        assert_ne!(base, icon_cache_key("C:\\b.lnk", 123, 456));
+        assert_ne!(base, icon_cache_key("C:\\a.lnk", 124, 456));
+        assert_ne!(base, icon_cache_key("C:\\a.lnk", 123, 457));
     }
 
     #[test]

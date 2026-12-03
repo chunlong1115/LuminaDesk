@@ -33,7 +33,8 @@ interface GroupsState {
   setEnabled: (on: boolean) => Promise<void>;
   /** 本地即时更新几何/锁定并串行落盘 */
   updateGroup: (g: GroupEntry) => void;
-  createGroup: (name: string) => Promise<void>;
+  /** 新建收纳箱，返回新建分组（失败/未识别返回 undefined） */
+  createGroup: (name: string) => Promise<GroupEntry | undefined>;
   removeGroup: (id: string) => Promise<void>;
   /** 图标移组（默认组不存成员，移入/移出自动生效；index 为插入位） */
   moveItem: (path: string, from: string, to: string, index?: number) => void;
@@ -47,6 +48,22 @@ let hydrated = false;
 let writeChain: Promise<void> = Promise.resolve();
 const pendingIcons = new Set<string>();
 
+/** 图标批量提交缓冲：逐个到达的图标先入队，32ms 内合并成一次 set，
+ *  避免 N 个图标触发 N 次整个浮层重渲染 */
+const iconBuffer: Record<string, string> = {};
+let iconFlushTimer: number | null = null;
+
+function scheduleIconFlush(): void {
+  if (iconFlushTimer !== null) return;
+  iconFlushTimer = window.setTimeout(() => {
+    iconFlushTimer = null;
+    const batch = { ...iconBuffer };
+    for (const key of Object.keys(iconBuffer)) delete iconBuffer[key];
+    if (Object.keys(batch).length === 0) return;
+    useGroups.setState((s) => ({ icons: { ...s.icons, ...batch } }));
+  }, 32);
+}
+
 function enqueue(task: () => Promise<unknown>): void {
   writeChain = writeChain
     .then(() => task())
@@ -59,6 +76,11 @@ export function _resetGroupsForTest(): void {
   hydrated = false;
   writeChain = Promise.resolve();
   pendingIcons.clear();
+  for (const key of Object.keys(iconBuffer)) delete iconBuffer[key];
+  if (iconFlushTimer !== null) {
+    window.clearTimeout(iconFlushTimer);
+    iconFlushTimer = null;
+  }
 }
 
 /** 桌面组的展示顺序 = 未归组项按显式 order 排序，未列出的按名称追加 */
@@ -124,7 +146,8 @@ export const useGroups = create<GroupsState>((set, get) => ({
       void containerIcon(it.path)
         .then((b64) => {
           if (!b64 || b64.length < 32) return;
-          set((s) => ({ icons: { ...s.icons, [it.path]: b64 } }));
+          iconBuffer[it.path] = b64;
+          scheduleIconFlush();
         })
         .catch((e) => console.error("icon failed", it.path, e))
         .finally(() => pendingIcons.delete(it.path));
@@ -142,7 +165,10 @@ export const useGroups = create<GroupsState>((set, get) => ({
   },
 
   createGroup: async (name) => {
-    set({ groups: await groupCreate(name) });
+    const before = new Set(get().groups.map((g) => g.id));
+    const groups = await groupCreate(name);
+    set({ groups });
+    return groups.find((g) => !before.has(g.id));
   },
 
   removeGroup: async (id) => {

@@ -13,10 +13,10 @@ const listenMock = listen as unknown as ReturnType<typeof vi.fn>;
 const SIZE = { w: 200, h: 96, collapsed: false, locked: false };
 
 describe("DEFAULT_WIDGETS 默认配置", () => {
-  it("五组件齐备且 id 唯一", () => {
+  it("六组件齐备且 id 唯一", () => {
     const kinds = DEFAULT_WIDGETS.map((w) => w.kind).sort();
-    expect(kinds).toEqual(["clock", "cpuMem", "date", "notes", "todo"]);
-    expect(new Set(DEFAULT_WIDGETS.map((w) => w.id)).size).toBe(5);
+    expect(kinds).toEqual(["clock", "cpuMem", "date", "music", "notes", "todo"]);
+    expect(new Set(DEFAULT_WIDGETS.map((w) => w.id)).size).toBe(6);
   });
 
   it("坐标与尺寸在合理范围内", () => {

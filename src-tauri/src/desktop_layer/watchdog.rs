@@ -8,35 +8,47 @@
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Emitter, Manager};
-use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+use tauri::{AppHandle, Emitter};
+use windows::Win32::UI::WindowsAndMessaging::{IsWindow, ShowWindow, SW_SHOW};
 
 use crate::events::REATTACH_LIMIT;
 use crate::shell_window::ShellEvent;
 
 use super::{
     attach::{diagnose_attachment, from_isize, is_attached},
-    attach_container, container_hwnd, container_label, recreate_container, HOST_HWND,
+    attach_container, container_hwnd, recreate_container, CONTAINER_HWND, HOST_HWND,
 };
 
 /// 看门狗主循环（阻塞；放专用线程）
 pub fn run(app: AppHandle, rx: Receiver<ShellEvent>) {
     let mut attempts: Vec<Instant> = Vec::new();
+    let mut last_attach_check = Instant::now();
     loop {
-        match rx.recv_timeout(Duration::from_secs(5)) {
+        // 500ms 轮询：Win+D 不会发 shell 事件，且窗口也没被最小化
+        // （explorer 把壁纸宿主提到顶层），只能靠周期校验修 z 序
+        match rx.recv_timeout(Duration::from_millis(500)) {
             Ok(ev) => {
                 log::info!("shell event: {ev:?}");
                 reattach(&app, &mut attempts);
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                // 周期校验缓存句柄（微秒级开销）
+                // Win+D 等系统操作可能隐藏/最小化浮层或把壁纸宿主提到浮层之上
+                crate::widgets_layer::ensure_desktop_band(&app);
+                // 挂载句柄校验每 5s 一次（微秒级开销，无需跟 500ms 同步）
+                if last_attach_check.elapsed() < Duration::from_secs(5) {
+                    continue;
+                }
+                last_attach_check = Instant::now();
                 let host = HOST_HWND.load(std::sync::atomic::Ordering::SeqCst);
                 if host == 0 {
                     // 从未成功挂载过：直接重试挂载（首挂失败也能自愈）
                     if let Err(e) = attach_container(&app, "watchdog-retry") {
                         log::warn!("watchdog attach retry failed: {e}");
-                    } else if let Some(w) = app.get_webview_window(&container_label()) {
-                        let _ = w.show();
+                    } else {
+                        let h = CONTAINER_HWND.load(std::sync::atomic::Ordering::SeqCst);
+                        if h != 0 {
+                            unsafe { let _ = ShowWindow(from_isize(h), SW_SHOW); }
+                        }
                     }
                     continue;
                 }
@@ -80,8 +92,9 @@ pub fn reattach(app: &AppHandle, attempts: &mut Vec<Instant>) {
     match attach_container(app, "reattach") {
         Ok(s) => {
             log::info!("reattach: {s}");
-            if let Some(w) = app.get_webview_window(&container_label()) {
-                let _ = w.show();
+            let h = CONTAINER_HWND.load(std::sync::atomic::Ordering::SeqCst);
+            if h != 0 {
+                unsafe { let _ = ShowWindow(from_isize(h), SW_SHOW); }
             }
         }
         Err(e) => log::warn!("reattach failed: {e}"),

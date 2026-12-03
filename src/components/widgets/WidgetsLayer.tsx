@@ -3,6 +3,7 @@ import { useWidgets, type WidgetKind } from "../../stores/widgets";
 import { Clock } from "./Clock";
 import { CpuMem } from "./CpuMem";
 import { DateWidget } from "./Date";
+import { Music } from "./Music";
 import { Notes } from "./Notes";
 import { Todo } from "./Todo";
 import { WidgetBox } from "./WidgetBox";
@@ -15,6 +16,7 @@ const RENDERERS: Record<WidgetKind, ComponentType> = {
   cpuMem: CpuMem,
   notes: Notes,
   todo: Todo,
+  music: Music,
 };
 
 /**

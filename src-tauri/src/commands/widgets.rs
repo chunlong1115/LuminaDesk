@@ -16,7 +16,7 @@ pub const MIN_WIDGET_H: i32 = 96;
 pub const MAX_WIDGET_SIZE: i32 = 4000;
 
 /// 组件配置（kind 与前端 WidgetKind 对齐；x/y/w/h 为浮层逻辑坐标/尺寸）
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WidgetConfig {
     pub id: String,
     pub kind: String,
@@ -33,6 +33,9 @@ pub struct WidgetConfig {
     /// 锁定位置/尺寸（防误拖动；仍可折叠）
     #[serde(default)]
     pub locked: bool,
+    /// 用户自定义名称（空时按 kind 显示默认标签；serde default 保证旧配置向后兼容）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// 便签（w/h 为逻辑尺寸，缩放范围由前端 clampNoteSize 钳制）
@@ -66,7 +69,7 @@ pub struct WidgetStore {
 pub const WIDGETS_CHANGED: &str = "lumina://widgets-changed";
 
 /// 合法组件类型（与前端 WidgetKind 对齐）
-pub const VALID_KINDS: [&str; 5] = ["clock", "date", "cpuMem", "notes", "todo"];
+pub const VALID_KINDS: [&str; 6] = ["clock", "date", "cpuMem", "notes", "todo", "music"];
 
 /// 各类型默认盒子尺寸（逻辑像素；与前端 defaultWidgetSize 对齐）
 pub(crate) fn default_size(kind: &str) -> (i32, i32) {
@@ -75,11 +78,12 @@ pub(crate) fn default_size(kind: &str) -> (i32, i32) {
         "date" => (220, 96),
         "cpuMem" => (240, 160),
         "notes" => (300, 240),
+        "music" => (280, 176),
         _ => (280, 360), // todo 及未知类型兜底
     }
 }
 
-/// 默认五组件布局（与前端 DEFAULT_WIDGETS 对齐；文件缺失时回退）
+/// 默认六组件布局（与前端 DEFAULT_WIDGETS 对齐；文件缺失时回退）
 pub(crate) fn default_widgets() -> Vec<WidgetConfig> {
     [
         ("clock", 1696, 24),
@@ -87,6 +91,7 @@ pub(crate) fn default_widgets() -> Vec<WidgetConfig> {
         ("cpuMem", 1656, 232),
         ("notes", 1300, 340),
         ("todo", 1616, 400),
+        ("music", 1300, 592),
     ]
     .into_iter()
     .map(|(kind, x, y)| {
@@ -100,6 +105,7 @@ pub(crate) fn default_widgets() -> Vec<WidgetConfig> {
             h,
             collapsed: false,
             locked: false,
+            name: None,
         }
     })
     .collect()
@@ -184,7 +190,7 @@ pub(crate) fn normalize_widget(mut cfg: WidgetConfig) -> WidgetConfig {
     cfg
 }
 
-/// 文件缺失/损坏 → 默认五组件 + 空便签/待办（组件配置的语义默认）。
+/// 文件缺失/损坏 → 默认六组件 + 空便签/待办（组件配置的语义默认）。
 /// 旧版（无 w/h，格子改版前）布局整体迁移到新默认布局：旧坐标/尺寸在盒子
 /// 观感下会互相重叠，一次性重置比逐个回填更干净（便签/待办不受影响）。
 pub(crate) fn load_or_default(path: &Path) -> WidgetStore {
@@ -326,6 +332,7 @@ mod tests {
             h,
             collapsed: false,
             locked: false,
+            name: None,
         }
     }
 
@@ -351,12 +358,13 @@ mod tests {
     #[test]
     fn default_widgets_shape() {
         let ws = default_widgets();
-        assert_eq!(ws.len(), 5);
+        assert_eq!(ws.len(), 6);
         assert_eq!(ws[0], cfg("clock", 1696, 24));
         assert_eq!(ws[1], cfg("date", 1676, 128));
         assert_eq!(ws[2], cfg("cpuMem", 1656, 232));
         assert_eq!(ws[3], cfg("notes", 1300, 340));
         assert_eq!(ws[4], cfg("todo", 1616, 400));
+        assert_eq!(ws[5], cfg("music", 1300, 592));
         // id 与 kind 一致（默认组件）
         assert!(ws.iter().all(|w| w.id == w.kind));
     }
@@ -373,6 +381,7 @@ mod tests {
             h: 0,
             collapsed: false,
             locked: false,
+            name: None,
         };
         assert_eq!(normalize_widget(old), cfg("clock", 0, 0));
         // 过小 → 下限；过大 → 上限
