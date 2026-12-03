@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { isWidgetsRole, setActiveIfWidgets } from "./windowRole";
+import { isOverlayRole, isWidgetsRole, setActiveIfWidgets } from "./windowRole";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -15,6 +15,18 @@ describe("isWidgetsRole", () => {
     expect(isWidgetsRole("")).toBe(false);
     expect(isWidgetsRole("?role=control")).toBe(false);
     expect(isWidgetsRole("?foo=1")).toBe(false);
+  });
+});
+
+describe("isOverlayRole", () => {
+  it("container / widgets 为浮层窗口", () => {
+    expect(isOverlayRole("container")).toBe(true);
+    expect(isOverlayRole("widgets")).toBe(true);
+  });
+
+  it("control / 空值为普通窗口", () => {
+    expect(isOverlayRole("control")).toBe(false);
+    expect(isOverlayRole(null)).toBe(false);
   });
 });
 

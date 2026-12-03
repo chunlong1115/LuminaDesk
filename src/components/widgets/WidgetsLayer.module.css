@@ -2,10 +2,11 @@
 
 /* 浮层窗口（container / widgets）专用基础重置：两窗口均为全屏/贴桌面透明层，
    浏览器默认 body 外边距与溢出会在桌面边缘撑出滚动条（底部横条实测）；
-   overflow:hidden 同时兜住便签拖到屏幕边缘时的溢出，浮层窗口永远不可滚动 */
-html,
-body,
-#root {
+   overflow:hidden 同时兜住便签拖到屏幕边缘时的溢出，浮层窗口永远不可滚动。
+   限定在 data-overlay 窗口内，避免控制台等普通窗口继承后无法滚动 */
+html[data-overlay],
+html[data-overlay] body,
+html[data-overlay] #root {
   margin: 0;
   height: 100%;
   overflow: hidden;

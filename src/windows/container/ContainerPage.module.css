@@ -1,7 +1,8 @@
-/* 容器窗口：整体透明（配合 Rust 侧 WS_EX_NOREDIRECTIONBITMAP） */
-html,
-body,
-#root {
+/* 容器窗口：整体透明（配合 Rust 侧 WS_EX_NOREDIRECTIONBITMAP）。
+   仅作用于浮层窗口，避免污染同一 bundle 里的控制台窗口 */
+html[data-overlay],
+html[data-overlay] body,
+html[data-overlay] #root {
   margin: 0;
   height: 100%;
   background: transparent;

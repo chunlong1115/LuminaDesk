@@ -9,6 +9,8 @@ import {
   type ShortcutTarget,
 } from "../../lib/ipc";
 import { missingPaths } from "../../lib/pathRemap";
+import { dockMoveTarget } from "../../lib/dockReorder";
+import { setHitLock } from "../../lib/hitLock";
 import { useDock } from "../../stores/dock";
 import { useGroups } from "../../stores/groups";
 import { placeMenu } from "../../lib/menuPlacement";
@@ -28,6 +30,8 @@ const PREVIEW_HIDE_DELAY_MS = 220;
 const ICON = 44;
 const GAP = 6;
 const PAD = 12;
+/** 指针位移超过该值才视为拖动，避免点击被误判 */
+const DRAG_THRESHOLD = 3;
 
 /** 高斯衰减：距离指针越近，图标放得越大 */
 function magnify(pointerX: number | null, index: number) {
@@ -93,6 +97,15 @@ export function Dock() {
   const barRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<number | null>(null);
   const pendingXRef = useRef<number | null>(null);
+  /** 指针拖动排序：按下位置与是否已越过阈值（原生 HTML5 拖放在免激活浮层里不生效） */
+  const dragRef = useRef<{
+    path: string;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+  /** 拖动结束后抑制随之而来的 click，避免松手时误打开应用 */
+  const suppressClickRef = useRef(false);
   /** 窗口预览：延迟展示 / 延迟关闭定时器 */
   const previewShowRef = useRef<number | null>(null);
   const previewHideRef = useRef<number | null>(null);
@@ -265,15 +278,15 @@ export function Dock() {
     [clearPreviewShow, clearPreviewHide],
   );
 
-  // 自动隐藏：无悬停、无菜单、无窗口预览时延迟下沉
+  // 自动隐藏：无悬停、无菜单、无窗口预览、未在拖动时延迟下沉
   useEffect(() => {
-    if (!autoHide || !revealed || hovering || menu || winPreview) return;
+    if (!autoHide || !revealed || hovering || menu || winPreview || dragPath) return;
     const t = window.setTimeout(() => {
       setPointerX(null);
       setRevealed(false);
     }, 320);
     return () => window.clearTimeout(t);
-  }, [autoHide, revealed, hovering, menu, winPreview]);
+  }, [autoHide, revealed, hovering, menu, winPreview, dragPath]);
 
   const byPath = useMemo(() => new Map(items.map((i) => [i.path, i])), [items]);
 
@@ -285,7 +298,28 @@ export function Dock() {
     [pinned, byPath],
   );
 
+  // 拖动中窗口失焦（Alt+Tab 等）→ 复位，避免命中锁悬挂
+  useEffect(() => {
+    const abort = () => {
+      if (!dragRef.current) return;
+      dragRef.current = null;
+      setDragPath(null);
+      setHitLock(false);
+    };
+    window.addEventListener("blur", abort);
+    return () => window.removeEventListener("blur", abort);
+  }, []);
+
   const closeMenu = useCallback(() => setMenu(null), []);
+
+  /** 结束拖动并返回拖动状态（用于判断是否需要抑制 click） */
+  const finishDrag = () => {
+    const d = dragRef.current;
+    dragRef.current = null;
+    setDragPath(null);
+    setHitLock(false);
+    return d;
+  };
 
   /** 指针正下方（最近）的图标下标，用于单条名称气泡 */
   const activeIndex =
@@ -304,6 +338,7 @@ export function Dock() {
   }, []);
 
   const onBarMove = useCallback((e: React.PointerEvent) => {
+    if (dragRef.current) return;
     const rect = barRef.current?.getBoundingClientRect();
     if (!rect) return;
     pendingXRef.current = e.clientX - rect.left;
@@ -314,8 +349,26 @@ export function Dock() {
     });
   }, []);
 
-  const onDragEnterItem = (path: string) => {
-    if (dragPath && dragPath !== path) moveBefore(dragPath, path);
+  /**
+   * 松手时一次性落位：拖动期间不改 store，避免 DOM 重排打断指针捕获。
+   * 位置以 store 的最新顺序为准。
+   */
+  const commitReorder = (clientX: number, path: string) => {
+    const bar = barRef.current;
+    if (!bar) return;
+    const paths = useDock.getState().items;
+    if (paths.length === 0) return;
+    const rect = bar.getBoundingClientRect();
+    const hoverIndex = Math.max(
+      0,
+      Math.min(
+        paths.length - 1,
+        Math.floor((clientX - rect.left - PAD) / (ICON + GAP)),
+      ),
+    );
+    const fromIndex = paths.indexOf(path);
+    const target = dockMoveTarget(paths, fromIndex, hoverIndex);
+    if (target !== undefined) moveBefore(path, target);
   };
 
   if (!enabled) return null;
@@ -358,11 +411,6 @@ export function Dock() {
             className={styles.bar}
             onPointerMove={onBarMove}
             onPointerLeave={() => setPointerX(null)}
-            onDragOver={(e) => {
-              if (!e.dataTransfer.types.includes("application/x-lumina-dock")) return;
-              e.preventDefault();
-              e.dataTransfer.dropEffect = "move";
-            }}
           >
             {shown.length === 0 ? (
               <div className={styles.empty}>把桌面快捷方式加入 Dock</div>
@@ -382,17 +430,60 @@ export function Dock() {
                   <button
                     key={it.path}
                     type="button"
-                    className={styles.iconBtn}
+                    className={`${styles.iconBtn}${dragPath === it.path ? ` ${styles.dragging}` : ""}`}
                     style={{
                       transform: `translate(${dx}px, ${lift}px) scale(${scale})`,
                     }}
                     title={pointerX === null ? it.name : undefined}
-                    draggable
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return;
+                      dragRef.current = {
+                        path: it.path,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        moved: false,
+                      };
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    }}
+                    onPointerMove={(e) => {
+                      const d = dragRef.current;
+                      if (!d || d.path !== it.path) return;
+                      if (!d.moved) {
+                        const dist =
+                          Math.abs(e.clientX - d.startX) + Math.abs(e.clientY - d.startY);
+                        if (dist < DRAG_THRESHOLD) return;
+                        d.moved = true;
+                        setDragPath(d.path);
+                        setPointerX(null);
+                        closeWinPreview();
+                        setHitLock(true);
+                      }
+                      e.preventDefault();
+                    }}
+                    onPointerUp={(e) => {
+                      const d = finishDrag();
+                      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                        e.currentTarget.releasePointerCapture(e.pointerId);
+                      }
+                      if (d?.moved) {
+                        commitReorder(e.clientX, d.path);
+                        suppressClickRef.current = true;
+                        window.setTimeout(() => {
+                          suppressClickRef.current = false;
+                        }, 0);
+                      }
+                    }}
+                    onPointerCancel={() => finishDrag()}
                     onPointerEnter={(e) =>
                       handleIconEnter(it, target, isRunning, e.currentTarget)
                     }
                     onPointerLeave={handleIconLeave}
                     onClick={(e) => {
+                      // 拖动松手后的 click 不触发打开
+                      if (suppressClickRef.current) {
+                        e.preventDefault();
+                        return;
+                      }
                       closeWinPreview();
                       if (it.is_dir) {
                         // 文件夹：弹出堆叠预览面板
@@ -406,15 +497,6 @@ export function Dock() {
                         openItem(it.path);
                       }
                     }}
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData("application/x-lumina-dock", it.path);
-                      e.dataTransfer.effectAllowed = "move";
-                      setDragPath(it.path);
-                      setPointerX(null);
-                      closeWinPreview();
-                    }}
-                    onDragEnter={() => onDragEnterItem(it.path)}
-                    onDragEnd={() => setDragPath(null)}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       closeWinPreview();
