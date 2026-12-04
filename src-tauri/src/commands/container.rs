@@ -29,7 +29,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, DrawIconEx, FindWindowExW, ShowWindow, DI_NORMAL, HICON, SW_HIDE, SW_SHOW,
 };
 
-use crate::persistence::{atomic_write, load_with_fallback};
+use crate::persistence::{
+    atomic_write, default_display_id, guard_write, load_with_fallback, with_config_write,
+    CURRENT_SCHEMA_VERSION,
+};
 
 /// 分组/接管状态变更广播（控制台 → 桌面浮层）
 pub const GROUPS_CHANGED: &str = "lumina://groups-changed";
@@ -43,12 +46,15 @@ pub const MIN_GROUP_W: i32 = 220;
 pub const MIN_GROUP_H: i32 = 160;
 pub const MAX_GROUP_SIZE: i32 = 3000;
 
-/// 容器布局条目（物理像素；虚拟移动不改动文件本身）
+/// 容器布局条目（屏内逻辑像素；虚拟移动不改动文件本身）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LayoutEntry {
     pub path: String,
     pub x: i32,
     pub y: i32,
+    /// 所属显示器（v2 新增；旧数据迁移为 primary）
+    #[serde(default = "crate::persistence::default_display_id")]
+    pub display_id: String,
 }
 
 /// 虚拟分组（含盒子几何；旧数据无几何字段 → serde 补 0，加载时回填默认）
@@ -68,16 +74,33 @@ pub struct GroupEntry {
     pub locked: bool,
     #[serde(default)]
     pub item_paths: Vec<String>,
+    /// 所属显示器（v2 新增；旧数据迁移为 primary）
+    #[serde(default = "crate::persistence::default_display_id")]
+    pub display_id: String,
 }
 
 /// 容器持久化数据（containers.json）
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContainerStore {
+    /// 配置版本；旧文件缺省按 1 处理
+    #[serde(default = "crate::persistence::default_schema_version")]
+    pub schema_version: u32,
     pub layout: Vec<LayoutEntry>,
     pub groups: Vec<GroupEntry>,
     /// 是否隐藏了系统桌面图标（接管桌面）
     #[serde(default)]
     pub desktop_icons_hidden: bool,
+}
+
+impl Default for ContainerStore {
+    fn default() -> Self {
+        Self {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            layout: Vec::new(),
+            groups: Vec::new(),
+            desktop_icons_hidden: false,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -100,12 +123,28 @@ fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
 
 /// 纯函数：从指定路径读取 store（损坏回退 .bak，均失败返回默认值）——可单测
 pub(crate) fn load_store_at(path: &std::path::Path) -> ContainerStore {
-    load_with_fallback(path).unwrap_or_default()
+    let mut store: ContainerStore = load_with_fallback(path).unwrap_or_default();
+    if store.schema_version == 0 {
+        store.schema_version = 1;
+    }
+    for e in &mut store.layout {
+        if e.display_id.trim().is_empty() {
+            e.display_id = default_display_id();
+        }
+    }
+    for g in &mut store.groups {
+        if g.display_id.trim().is_empty() {
+            g.display_id = default_display_id();
+        }
+    }
+    store
 }
 
-/// 纯函数：原子写入指定路径——可单测
+/// 纯函数：原子写入指定路径——可单测（写入前统一 schema 版本）
 pub(crate) fn save_store_at(path: &std::path::Path, store: &ContainerStore) -> Result<(), String> {
-    atomic_write(path, store).map_err(|e| e.to_string())
+    let mut next = store.clone();
+    next.schema_version = CURRENT_SCHEMA_VERSION;
+    atomic_write(path, &next).map_err(|e| e.to_string())
 }
 
 fn load_store(app: &AppHandle) -> ContainerStore {
@@ -116,6 +155,7 @@ fn load_store(app: &AppHandle) -> ContainerStore {
 }
 
 fn save_store(app: &AppHandle, store: &ContainerStore) -> Result<(), String> {
+    guard_write()?;
     let p = store_path(app)?;
     save_store_at(&p, store)
 }
@@ -353,29 +393,42 @@ pub fn fs_delete(path: String) -> Result<(), String> {
 /// 虚拟移动：只更新布局存储，不触碰用户文件
 #[tauri::command]
 pub fn container_move_item(app: AppHandle, path: String, x: i32, y: i32) -> Result<(), String> {
-    let mut store = load_store(&app);
-    if let Some(entry) = store.layout.iter_mut().find(|e| e.path == path) {
-        entry.x = x;
-        entry.y = y;
-    } else {
-        store.layout.push(LayoutEntry { path, x, y });
-    }
-    save_store(&app, &store)
+    with_config_write(|| {
+        let mut store = load_store(&app);
+        if let Some(entry) = store.layout.iter_mut().find(|e| e.path == path) {
+            entry.x = x;
+            entry.y = y;
+        } else {
+            store.layout.push(LayoutEntry {
+                path,
+                x,
+                y,
+                display_id: default_display_id(),
+            });
+        }
+        save_store(&app, &store)
+    })
 }
 
 /// 批量保存布局（拖拽结束后一次落盘，减少 IO）
 #[tauri::command]
 pub fn container_save_layout(app: AppHandle, entries: Vec<LayoutEntry>) -> Result<(), String> {
-    let mut store = load_store(&app);
-    for e in entries {
-        if let Some(existing) = store.layout.iter_mut().find(|x| x.path == e.path) {
-            existing.x = e.x;
-            existing.y = e.y;
-        } else {
-            store.layout.push(e);
+    with_config_write(|| {
+        let mut store = load_store(&app);
+        for mut e in entries {
+            if e.display_id.trim().is_empty() {
+                e.display_id = default_display_id();
+            }
+            if let Some(existing) = store.layout.iter_mut().find(|x| x.path == e.path) {
+                existing.x = e.x;
+                existing.y = e.y;
+                existing.display_id = e.display_id;
+            } else {
+                store.layout.push(e);
+            }
         }
-    }
-    save_store(&app, &store)
+        save_store(&app, &store)
+    })
 }
 
 #[tauri::command]
@@ -412,6 +465,7 @@ fn default_desktop_group() -> GroupEntry {
         h: 460,
         locked: false,
         item_paths: Vec::new(),
+        display_id: default_display_id(),
     }
 }
 
@@ -427,6 +481,9 @@ pub(crate) fn normalize_group(mut g: GroupEntry) -> GroupEntry {
     g.h = g.h.clamp(MIN_GROUP_H, MAX_GROUP_SIZE);
     g.x = g.x.max(0);
     g.y = g.y.max(0);
+    if g.display_id.trim().is_empty() {
+        g.display_id = default_display_id();
+    }
     g
 }
 
@@ -457,14 +514,23 @@ pub(crate) fn upsert_group(list: &[GroupEntry], g: GroupEntry) -> Vec<GroupEntry
 
 /// 读取分组并补齐默认组（缺失/旧数据归一化后落盘）
 fn groups_normalized(app: &AppHandle) -> Result<Vec<GroupEntry>, String> {
-    let mut store = load_store(app);
-    let added = ensure_desktop_group(&mut store);
-    let normalized: Vec<GroupEntry> = store.groups.iter().cloned().map(normalize_group).collect();
-    if added || normalized != store.groups {
-        store.groups = normalized.clone();
-        save_store(app, &store)?;
+    let read_only = crate::persistence::is_read_only();
+    let work = || -> Result<Vec<GroupEntry>, String> {
+        let mut store = load_store(app);
+        let added = ensure_desktop_group(&mut store);
+        let normalized: Vec<GroupEntry> =
+            store.groups.iter().cloned().map(normalize_group).collect();
+        if (added || normalized != store.groups) && !read_only {
+            store.groups = normalized.clone();
+            save_store(app, &store)?;
+        }
+        Ok(normalized)
+    };
+    if read_only {
+        work()
+    } else {
+        with_config_write(work)
     }
-    Ok(normalized)
 }
 
 // ---- 分组命令 ----
@@ -476,34 +542,37 @@ pub fn group_list(app: AppHandle) -> Vec<GroupEntry> {
 
 #[tauri::command]
 pub fn group_create(app: AppHandle, name: String) -> Result<Vec<GroupEntry>, String> {
-    let mut store = load_store(&app);
-    ensure_desktop_group(&mut store);
-    let (x, y) = next_group_geometry(&store.groups);
-    let id = format!(
-        "g{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)
-    );
-    store.groups.push(GroupEntry {
-        id,
-        name: if name.trim().is_empty() {
-            "新分组".into()
-        } else {
-            name
-        },
-        x,
-        y,
-        w: 320,
-        h: 380,
-        locked: false,
-        item_paths: Vec::new(),
-    });
-    save_store(&app, &store)?;
-    let groups = store.groups;
-    let _ = app.emit(GROUPS_CHANGED, groups.clone());
-    Ok(groups)
+    with_config_write(|| {
+        let mut store = load_store(&app);
+        ensure_desktop_group(&mut store);
+        let (x, y) = next_group_geometry(&store.groups);
+        let id = format!(
+            "g{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0)
+        );
+        store.groups.push(GroupEntry {
+            id,
+            name: if name.trim().is_empty() {
+                "新分组".into()
+            } else {
+                name
+            },
+            x,
+            y,
+            w: 320,
+            h: 380,
+            locked: false,
+            item_paths: Vec::new(),
+            display_id: default_display_id(),
+        });
+        save_store(&app, &store)?;
+        let groups = store.groups;
+        let _ = app.emit(GROUPS_CHANGED, groups.clone());
+        Ok(groups)
+    })
 }
 
 /// 整组保存（拖动/缩放/锁定/重命名都走这里）
@@ -512,21 +581,23 @@ pub fn group_update(app: AppHandle, group: GroupEntry) -> Result<Vec<GroupEntry>
     if group.id.trim().is_empty() {
         return Err("group id is empty".into());
     }
-    let mut store = load_store(&app);
-    ensure_desktop_group(&mut store);
-    let g = normalize_group(GroupEntry {
-        name: if group.name.trim().is_empty() {
-            "未命名".into()
-        } else {
-            group.name
-        },
-        ..group
-    });
-    store.groups = upsert_group(&store.groups, g);
-    save_store(&app, &store)?;
-    let groups = store.groups;
-    let _ = app.emit(GROUPS_CHANGED, groups.clone());
-    Ok(groups)
+    with_config_write(|| {
+        let mut store = load_store(&app);
+        ensure_desktop_group(&mut store);
+        let g = normalize_group(GroupEntry {
+            name: if group.name.trim().is_empty() {
+                "未命名".into()
+            } else {
+                group.name
+            },
+            ..group
+        });
+        store.groups = upsert_group(&store.groups, g);
+        save_store(&app, &store)?;
+        let groups = store.groups;
+        let _ = app.emit(GROUPS_CHANGED, groups.clone());
+        Ok(groups)
+    })
 }
 
 #[tauri::command]
@@ -534,13 +605,15 @@ pub fn group_remove(app: AppHandle, id: String) -> Result<Vec<GroupEntry>, Strin
     if id == DESKTOP_GROUP_ID {
         return Err("默认桌面分组不可删除".into());
     }
-    let mut store = load_store(&app);
-    ensure_desktop_group(&mut store);
-    store.groups.retain(|g| g.id != id);
-    save_store(&app, &store)?;
-    let groups = store.groups;
-    let _ = app.emit(GROUPS_CHANGED, groups.clone());
-    Ok(groups)
+    with_config_write(|| {
+        let mut store = load_store(&app);
+        ensure_desktop_group(&mut store);
+        store.groups.retain(|g| g.id != id);
+        save_store(&app, &store)?;
+        let groups = store.groups;
+        let _ = app.emit(GROUPS_CHANGED, groups.clone());
+        Ok(groups)
+    })
 }
 
 #[tauri::command]
@@ -549,19 +622,21 @@ pub fn group_add_item(
     group_id: String,
     path: String,
 ) -> Result<Vec<GroupEntry>, String> {
-    let mut store = load_store(&app);
-    let g = store
-        .groups
-        .iter_mut()
-        .find(|g| g.id == group_id)
-        .ok_or("group not found")?;
-    if !g.item_paths.contains(&path) {
-        g.item_paths.push(path);
-    }
-    save_store(&app, &store)?;
-    let groups = store.groups;
-    let _ = app.emit(GROUPS_CHANGED, groups.clone());
-    Ok(groups)
+    with_config_write(|| {
+        let mut store = load_store(&app);
+        let g = store
+            .groups
+            .iter_mut()
+            .find(|g| g.id == group_id)
+            .ok_or("group not found")?;
+        if !g.item_paths.contains(&path) {
+            g.item_paths.push(path);
+        }
+        save_store(&app, &store)?;
+        let groups = store.groups;
+        let _ = app.emit(GROUPS_CHANGED, groups.clone());
+        Ok(groups)
+    })
 }
 
 #[tauri::command]
@@ -570,17 +645,19 @@ pub fn group_remove_item(
     group_id: String,
     path: String,
 ) -> Result<Vec<GroupEntry>, String> {
-    let mut store = load_store(&app);
-    let g = store
-        .groups
-        .iter_mut()
-        .find(|g| g.id == group_id)
-        .ok_or("group not found")?;
-    g.item_paths.retain(|p| *p != path);
-    save_store(&app, &store)?;
-    let groups = store.groups;
-    let _ = app.emit(GROUPS_CHANGED, groups.clone());
-    Ok(groups)
+    with_config_write(|| {
+        let mut store = load_store(&app);
+        let g = store
+            .groups
+            .iter_mut()
+            .find(|g| g.id == group_id)
+            .ok_or("group not found")?;
+        g.item_paths.retain(|p| *p != path);
+        save_store(&app, &store)?;
+        let groups = store.groups;
+        let _ = app.emit(GROUPS_CHANGED, groups.clone());
+        Ok(groups)
+    })
 }
 
 // ---- 接管桌面图标（隐藏/恢复系统 SysListView32） ----
@@ -631,12 +708,18 @@ pub fn desktop_icons_get(app: AppHandle) -> bool {
 
 #[tauri::command]
 pub fn desktop_icons_set(app: AppHandle, hidden: bool) -> Result<bool, String> {
-    set_desktop_icons_visible(!hidden)?;
-    let mut store = load_store(&app);
-    store.desktop_icons_hidden = hidden;
-    save_store(&app, &store)?;
-    let _ = app.emit(DESKTOP_ICONS_CHANGED, hidden);
-    Ok(hidden)
+    with_config_write(|| {
+        set_desktop_icons_visible(!hidden)?;
+        let mut store = load_store(&app);
+        store.desktop_icons_hidden = hidden;
+        if let Err(e) = save_store(&app, &store) {
+            // 持久化失败时回滚系统图标可见性，避免状态不一致
+            let _ = set_desktop_icons_visible(hidden);
+            return Err(e);
+        }
+        let _ = app.emit(DESKTOP_ICONS_CHANGED, hidden);
+        Ok(hidden)
+    })
 }
 
 /// 启动时按持久化状态应用（app 启动 → 接管；关闭接管 → 无需处理）
@@ -940,7 +1023,6 @@ fn icon_png_bytes(path: &str) -> Result<Vec<u8>, String> {
     out
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -958,6 +1040,7 @@ mod tests {
             path: path.into(),
             x,
             y,
+            display_id: default_display_id(),
         }
     }
 
@@ -971,6 +1054,7 @@ mod tests {
             h: 0,
             locked: false,
             item_paths: Vec::new(),
+            display_id: default_display_id(),
         }
     }
 

@@ -18,15 +18,14 @@ use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, RegisterClassW, SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW, HTTRANSPARENT, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-    SW_HIDE, SW_SHOW, WM_DESTROY, WM_NCCALCSIZE, WM_NCHITTEST, WNDCLASSW, WS_EX_NOACTIVATE,
+    CreateWindowExW, DefWindowProcW, RegisterClassW, SetWindowPos, ShowWindow, CS_HREDRAW,
+    CS_VREDRAW, HTTRANSPARENT, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW,
+    WM_DESTROY, WM_NCCALCSIZE, WM_NCHITTEST, WNDCLASSW, WS_EX_NOACTIVATE,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 use crate::events::LAYER_CHANGED;
-use crate::window_assembly::{
-    remove_system_frame, sanitize_frame,
-};
+use crate::window_assembly::{remove_system_frame, sanitize_frame};
 
 pub use attach::{from_isize, to_isize};
 
@@ -44,6 +43,17 @@ pub enum Topology {
 /// 当前挂载宿主（WorkerW/Progman）句柄；0 = 未挂载
 pub static HOST_HWND: AtomicIsize = AtomicIsize::new(0);
 pub static ATTACHED: AtomicBool = AtomicBool::new(false);
+/// 桌面层启用开关：用户关闭后，看门狗不再自动重挂（直到手动挂载）。
+/// 启动时由 settings.desktop_layer_enabled 初始化，手动挂载/卸载时更新。
+pub static ENABLED: AtomicBool = AtomicBool::new(true);
+
+pub fn set_enabled(on: bool) {
+    ENABLED.store(on, Ordering::SeqCst);
+}
+
+pub fn is_enabled() -> bool {
+    ENABLED.load(Ordering::SeqCst)
+}
 /// P0 优化：容器窗口改用纯 Win32 原生窗口（无 WebView2），HWND 直接存静态。
 /// 原 container WebView2 渲染空页面（前端 ContainerPage 非 overlay 时 return null），
 /// 完全是浪费——砍掉省一个 ~30-50MB 的 WebView2 进程，还消除 0x800700AA 并发初始化源。
@@ -73,7 +83,7 @@ pub const DESKTOP_LAYER_ARGS: &str = "--disable-background-timer-throttling --di
 /// 根因：WebView2 同一 userDataDir 不支持并发初始化——control window 先建，
 /// 但异步初始化尚未完成时 container 抢同一路径 → 0x800700AA 资源占用。
 /// 解：每个窗口独立 userDataDir，彻底绕过初始化竞态。
-    pub fn webview_args_for(app: &tauri::AppHandle, suffix: &str) -> String {
+pub fn webview_args_for(app: &tauri::AppHandle, suffix: &str) -> String {
     let mut base = DESKTOP_LAYER_ARGS.to_string();
     if let Ok(dir) = app.path().app_local_data_dir() {
         let sub = dir.join(format!("EBWebView_{suffix}"));
@@ -84,12 +94,14 @@ pub const DESKTOP_LAYER_ARGS: &str = "--disable-background-timer-throttling --di
     base
 }
 
-/// 容器物理几何：与浮层一致，覆盖主显示器（全屏桌面层）。
+/// 容器物理几何：覆盖主显示器（全屏桌面层）。
 /// 阶段 3 合并模式直接渲染 WidgetsLayer，组件坐标是桌面全局逻辑像素
 /// （默认 x≈1200），容器若仍是 560×460 面板则组件全部落在视口外。
-/// v1 单显示器；多显示器拓扑属后续任务。建窗与 attach 共用同一来源（主显示器）。
+/// 显示器几何统一取 `display` 注册表（M1-08a）；注册表尚未就绪时才回退 tauri 主屏查询。
 fn primary_monitor_rect(app: &AppHandle) -> Option<((i32, i32), (i32, i32))> {
-    // 与 attach::attach 内 MonitorFromPoint(0,0) 同一基准
+    if let Some(r) = crate::display::primary_bounds_physical() {
+        return Some(((r.x, r.y), (r.width, r.height)));
+    }
     let m = app.monitor_from_point(0.0, 0.0).ok().flatten()?;
     Some((
         (m.position().x, m.position().y),

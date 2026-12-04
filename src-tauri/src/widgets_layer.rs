@@ -62,21 +62,34 @@ pub fn create(app: &AppHandle) -> Result<(), String> {
     if app.get_webview_window(WIDGETS_LABEL).is_some() {
         return Ok(());
     }
-    // 主显示器逻辑几何（v1 单显示器；多显示器拓扑属后续任务）
+    // 主显示器几何/缩放统一取 display 注册表（M1-08a）；
+    // 注册表不可用时回退 tauri monitor 查询与全局工作区（仅最终兜底）
+    let display = crate::display::primary_display();
     let monitor = app
         .monitor_from_point(0.0, 0.0)
         .map_err(|e| e.to_string())?
         .ok_or("primary monitor not found")?;
-    let scale = monitor.scale_factor();
-    // 优先用工作区（扣除任务栏），取不到时回退整屏
+    let scale = display
+        .as_ref()
+        .map(|d| d.scale_factor)
+        .unwrap_or_else(|| monitor.scale_factor());
+    // 优先用逐屏工作区（扣除任务栏），取不到时回退整屏
     let (mx, my, mw, mh) = primary_work_area().unwrap_or((
         monitor.position().x,
         monitor.position().y,
         monitor.size().width as i32,
         monitor.size().height as i32,
     ));
-    let (lx, ly) = physical_to_logical((mx, my), scale);
-    let (lw, lh) = physical_to_logical((mw, mh), scale);
+    // 逻辑几何优先用注册表算好的「屏内逻辑工作区」（与 DPI 换算同一来源）；
+    // 注册表缺失时按 tauri 的 scale_factor 现场折算
+    let (lx, ly, lw, lh) = display
+        .as_ref()
+        .map(|d| d.logical_work_area())
+        .unwrap_or_else(|| {
+            let (lx, ly) = physical_to_logical((mx, my), scale);
+            let (lw, lh) = physical_to_logical((mw, mh), scale);
+            (lx, ly, lw, lh)
+        });
     log::info!(
         "widgets layer geometry: monitor physical=({},{}) pos=({},{}) scale={} work=({},{},{},{}) -> logical=({},{}), size=({},{})",
         monitor.size().width,
@@ -278,8 +291,44 @@ pub fn ensure_desktop_band(app: &AppHandle) {
     }
 }
 
-/// 主显示器工作区（物理像素，已扣除任务栏）；取不到或尺寸非法时返回 None。
+/// 显示器拓扑变化（分辨率/缩放/排列/热插拔）后，把浮层重新对齐到主屏工作区。
+/// 几何仍以物理像素传入 SetWindowPos；WebView2 由 WM_DPICHANGED/WM_SIZE 自行适配。
+pub fn realign(app: &AppHandle) {
+    let Some(w) = app.get_webview_window(WIDGETS_LABEL) else {
+        return;
+    };
+    let Ok(h) = w.hwnd() else { return };
+    let Some((mx, my, mw, mh)) = primary_work_area() else {
+        return;
+    };
+    unsafe {
+        let r = SetWindowPos(
+            HWND(h.0),
+            Some(HWND_BOTTOM),
+            mx,
+            my,
+            mw,
+            mh,
+            SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+        log::info!(
+            "widgets layer realigned: work=({mx},{my},{mw},{mh}) ok={}",
+            r.is_ok()
+        );
+    }
+}
+
+/// 主显示器工作区（物理像素，已扣除任务栏）。
+/// 首选逐屏 `rcWork`（display 注册表）；仅当枚举失败时回退全局 `SPI_GETWORKAREA`。
 fn primary_work_area() -> Option<(i32, i32, i32, i32)> {
+    if let Some(r) = crate::display::primary_work_area_physical() {
+        return Some((r.x, r.y, r.width, r.height));
+    }
+    spi_work_area()
+}
+
+/// 全局工作区兜底（仅主屏；多屏下不可作为唯一来源）
+fn spi_work_area() -> Option<(i32, i32, i32, i32)> {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::{
         SystemParametersInfoW, SPI_GETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,

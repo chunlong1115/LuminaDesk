@@ -16,7 +16,7 @@ use crate::shell_window::ShellEvent;
 
 use super::{
     attach::{diagnose_attachment, from_isize, is_attached},
-    attach_container, container_hwnd, recreate_container, CONTAINER_HWND, HOST_HWND,
+    attach_container, container_hwnd, is_enabled, recreate_container, CONTAINER_HWND, HOST_HWND,
 };
 
 /// 看门狗主循环（阻塞；放专用线程）
@@ -29,11 +29,25 @@ pub fn run(app: AppHandle, rx: Receiver<ShellEvent>) {
         match rx.recv_timeout(Duration::from_millis(500)) {
             Ok(ev) => {
                 log::info!("shell event: {ev:?}");
+                // 显示器拓扑变化（分辨率/缩放/排列/热插拔/任务栏位置）：
+                // 刷新注册表并广播；仅在拓扑确有变化时重新对齐浮层、重挂容器，
+                // 避免 WM_SETTINGCHANGE 高频触发无谓重排。
+                if matches!(ev, ShellEvent::DisplayChange | ShellEvent::SettingChange) {
+                    // 壁纸/显示器变化都可能影响玻璃纹理（事件内部 300ms 防抖）
+                    crate::glass::notify_change();
+                    if crate::display::refresh_if_changed(&app) {
+                        crate::widgets_layer::realign(&app);
+                    }
+                }
                 reattach(&app, &mut attempts);
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 // Win+D 等系统操作可能隐藏/最小化浮层或把壁纸宿主提到浮层之上
                 crate::widgets_layer::ensure_desktop_band(&app);
+                // 用户关闭桌面层后不再自动重挂（否则卸载会在 5s 内被看门狗撤销）
+                if !is_enabled() {
+                    continue;
+                }
                 // 挂载句柄校验每 5s 一次（微秒级开销，无需跟 500ms 同步）
                 if last_attach_check.elapsed() < Duration::from_secs(5) {
                     continue;
@@ -47,7 +61,9 @@ pub fn run(app: AppHandle, rx: Receiver<ShellEvent>) {
                     } else {
                         let h = CONTAINER_HWND.load(std::sync::atomic::Ordering::SeqCst);
                         if h != 0 {
-                            unsafe { let _ = ShowWindow(from_isize(h), SW_SHOW); }
+                            unsafe {
+                                let _ = ShowWindow(from_isize(h), SW_SHOW);
+                            }
                         }
                     }
                     continue;
@@ -70,6 +86,9 @@ pub fn run(app: AppHandle, rx: Receiver<ShellEvent>) {
 
 /// 重挂（60s 内最多 5 次——25H2 反复重挂会永久失效，需限制频率）
 pub fn reattach(app: &AppHandle, attempts: &mut Vec<Instant>) {
+    if !is_enabled() {
+        return;
+    }
     let now = Instant::now();
     attempts.retain(|t| now.duration_since(*t) < Duration::from_secs(60));
     if attempts.len() >= 5 {
@@ -94,7 +113,9 @@ pub fn reattach(app: &AppHandle, attempts: &mut Vec<Instant>) {
             log::info!("reattach: {s}");
             let h = CONTAINER_HWND.load(std::sync::atomic::Ordering::SeqCst);
             if h != 0 {
-                unsafe { let _ = ShowWindow(from_isize(h), SW_SHOW); }
+                unsafe {
+                    let _ = ShowWindow(from_isize(h), SW_SHOW);
+                }
             }
         }
         Err(e) => log::warn!("reattach failed: {e}"),

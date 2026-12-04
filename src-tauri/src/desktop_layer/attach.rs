@@ -75,21 +75,28 @@ pub fn attach(
         if GetWindowRect(host, &mut wr).is_err() {
             return Err("GetWindowRect(host) 失败".into());
         }
-        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTONEAREST);
-        if monitor.0.is_null() {
-            return Err("MonitorFromPoint 失败".into());
-        }
-        let mut mi = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            rcMonitor: RECT::default(),
-            rcWork: RECT::default(),
-            dwFlags: 0,
+        // 显示器原点统一取 display 注册表（M1-08a）；注册表不可用时回退 MonitorFromPoint
+        let (mon_left, mon_top) = match crate::display::primary_bounds_physical() {
+            Some(b) => (b.x, b.y),
+            None => {
+                let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTONEAREST);
+                if monitor.0.is_null() {
+                    return Err("MonitorFromPoint 失败".into());
+                }
+                let mut mi = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    rcMonitor: RECT::default(),
+                    rcWork: RECT::default(),
+                    dwFlags: 0,
+                };
+                if !GetMonitorInfoW(monitor, &mut mi).as_bool() {
+                    return Err("GetMonitorInfoW 失败".into());
+                }
+                (mi.rcMonitor.left, mi.rcMonitor.top)
+            }
         };
-        if !GetMonitorInfoW(monitor, &mut mi).as_bool() {
-            return Err("GetMonitorInfoW 失败".into());
-        }
-        let cx = mi.rcMonitor.left - wr.left + x;
-        let cy = mi.rcMonitor.top - wr.top + y;
+        let cx = mon_left - wr.left + x;
+        let cy = mon_top - wr.top + y;
         let _ = SetWindowPos(
             hwnd,
             None,

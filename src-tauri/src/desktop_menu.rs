@@ -13,15 +13,15 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Instant;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetAncestor, GetClassNameW, GetMessageW, GetParent, GetSystemMetrics,
     GetWindow, GetWindowRect, GetWindowThreadProcessId, SendMessageTimeoutW, SetWindowsHookExW,
-    UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, GW_HWNDNEXT, GW_HWNDPREV, HHOOK,
-    HTTRANSPARENT, MSG, MSLLHOOKSTRUCT, SM_CXDOUBLECLK, SM_CYDOUBLECLK, SMTO_ABORTIFHUNG,
-    WH_MOUSE_LL, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_NCHITTEST, WM_RBUTTONDOWN,
+    UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, GW_HWNDNEXT, GW_HWNDPREV, HHOOK, HTTRANSPARENT,
+    MSG, MSLLHOOKSTRUCT, SMTO_ABORTIFHUNG, SM_CXDOUBLECLK, SM_CYDOUBLECLK, WH_MOUSE_LL,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_NCHITTEST, WM_RBUTTONDOWN,
 };
-use windows::Win32::System::Threading::GetCurrentProcessId;
 
 use crate::events::{DESKTOP_MENU_CLICK, DESKTOP_QUICK_HIDE};
 
@@ -265,15 +265,9 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
                 // 1) widgets-0 的 WM_NCHITTEST 必须返回 HTTRANSPARENT（非图标/组件区）
                 // 2) 该点下方最顶层的非自身窗口必须是桌面根窗口
                 // 两者同时满足才触发隐藏——双击图标/组件或其他应用窗口都不会误触发。
-                let app_opt = HOOK_APP
-                    .try_lock()
-                    .ok()
-                    .and_then(|g| g.as_ref().cloned());
+                let app_opt = HOOK_APP.try_lock().ok().and_then(|g| g.as_ref().cloned());
                 let (hit, blank) = match app_opt.as_ref() {
-                    Some(app) => (
-                        nchittest_widgets(app, pt),
-                        desktop_blank_at(app, pt),
-                    ),
+                    Some(app) => (nchittest_widgets(app, pt), desktop_blank_at(app, pt)),
                     None => (None, false),
                 };
                 log::debug!(

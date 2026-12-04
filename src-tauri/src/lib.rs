@@ -4,8 +4,10 @@ mod autostart;
 mod commands;
 mod desktop_layer;
 mod desktop_menu;
+mod display;
 mod events;
 mod fs_watch;
+mod glass;
 mod media;
 mod persistence;
 mod session;
@@ -16,7 +18,7 @@ pub mod utils;
 mod widgets_layer;
 mod window_assembly;
 
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 /// 控制窗口：关闭即销毁（destroy，非 hide）——省内存（WebView2 视图不驻留）
@@ -32,7 +34,8 @@ fn create_control_window(app: &AppHandle) -> tauri::Result<()> {
         tauri::WebviewUrl::App("index.html?role=control".into()),
     )
     .title("LuminaDesk")
-    .inner_size(860.0, 640.0)
+    .inner_size(960.0, 680.0)
+    .min_inner_size(820.0, 560.0)
     // 与容器窗口参数完全一致（共享 WebView2 环境约束——spike 0x8007139F 根因）
     .additional_browser_args(desktop_layer::DESKTOP_LAYER_ARGS)
     .build()?;
@@ -142,62 +145,110 @@ fn layer_status(app: AppHandle) -> String {
 
 #[tauri::command]
 fn layer_attach_now(app: AppHandle) -> Result<String, String> {
-    desktop_layer::attach_container(&app, "manual")
+    desktop_layer::set_enabled(true);
+    let r = desktop_layer::attach_container(&app, "manual");
+    if r.is_ok() {
+        // 挂载后按接管设置决定是否隐藏系统图标
+        commands::apply_saved_desktop_icons(&app);
+    }
+    r
 }
 
 #[tauri::command]
 fn layer_detach_now(app: AppHandle) -> Result<String, String> {
-    desktop_layer::detach_container(&app)
+    desktop_layer::set_enabled(false);
+    let r = desktop_layer::detach_container(&app);
+    // 卸载后恢复系统图标，避免“接管开启 + 层未挂载”导致桌面空白
+    commands::restore_desktop_icons();
+    r
 }
 
-// ---- 桌面右键替换设置（persistence/settings.json） ----
+// ---- 设置（persistence/settings.json，Rust 单写者 + 版本迁移） ----
 
-fn settings_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
-    app.path()
-        .app_data_dir()
-        .map(|d| d.join("settings.json"))
-        .map_err(|e| e.to_string())
+#[tauri::command]
+fn settings_get(app: AppHandle) -> persistence::models::Settings {
+    persistence::settings::load(&app)
 }
 
-fn load_settings(app: &AppHandle) -> persistence::models::Settings {
-    settings_path(app)
-        .ok()
-        .and_then(|p| persistence::load_with_fallback(&p))
-        .unwrap_or_default()
+/// 合并式更新：只传需要改的字段；未知字段忽略；只读模式下拒绝
+#[tauri::command]
+fn settings_patch(
+    app: AppHandle,
+    patch: serde_json::Value,
+) -> Result<persistence::models::Settings, String> {
+    let s = persistence::settings::patch(&app, patch)?;
+    let _ = app.emit(events::SETTINGS_CHANGED, &s);
+    Ok(s)
 }
 
-fn save_settings(app: &AppHandle, s: &persistence::models::Settings) -> Result<(), String> {
-    let p = settings_path(app)?;
-    persistence::atomic_write(&p, s).map_err(|e| e.to_string())
+#[tauri::command]
+fn config_status() -> persistence::ConfigStatus {
+    persistence::config_status()
+}
+
+// ---- 基础毛玻璃（M1-06）：共享壁纸纹理 + 画质档位 ----
+
+/// 读取当前共享壁纸纹理（指纹未变时复用缓存；设置关闭/采样失败时 available=false）
+#[tauri::command]
+fn glass_get(app: AppHandle) -> glass::GlassTexture {
+    glass::current(&app)
+}
+
+/// 强制重新采样并广播 `lumina://glass-changed`（设置变更/手动刷新）
+#[tauri::command]
+fn glass_refresh(app: AppHandle) -> glass::GlassTexture {
+    glass::refresh_and_emit(&app)
+}
+
+// ---- 显示器抽象（M1-08a）：枚举、工作区、DPI、稳定标识 ----
+
+#[tauri::command]
+fn display_list() -> display::DisplaySnapshot {
+    display::snapshot()
+}
+
+/// 手动刷新显示器拓扑并广播 `lumina://display-changed`
+#[tauri::command]
+fn display_refresh(app: AppHandle) -> display::DisplaySnapshot {
+    display::refresh_and_emit(&app);
+    display::snapshot()
 }
 
 #[tauri::command]
 fn desktop_menu_set(app: AppHandle, enabled: bool) -> Result<bool, String> {
-    let mut s = load_settings(&app);
-    s.desktop_menu_enabled = enabled;
-    save_settings(&app, &s)?;
+    let s = persistence::with_config_write(|| {
+        let mut s = persistence::settings::load(&app);
+        s.desktop_menu_enabled = enabled;
+        persistence::settings::save(&app, &s)?;
+        Ok(s)
+    })?;
     // 右键菜单与双击隐藏共用同一鼠标钩子
     desktop_menu::configure(s.desktop_menu_enabled, s.quick_hide_enabled);
+    let _ = app.emit(events::SETTINGS_CHANGED, &s);
     Ok(enabled)
 }
 
 #[tauri::command]
 fn desktop_menu_get(app: AppHandle) -> bool {
-    load_settings(&app).desktop_menu_enabled
+    persistence::settings::load(&app).desktop_menu_enabled
 }
 
 #[tauri::command]
 fn quick_hide_set(app: AppHandle, enabled: bool) -> Result<bool, String> {
-    let mut s = load_settings(&app);
-    s.quick_hide_enabled = enabled;
-    save_settings(&app, &s)?;
+    let s = persistence::with_config_write(|| {
+        let mut s = persistence::settings::load(&app);
+        s.quick_hide_enabled = enabled;
+        persistence::settings::save(&app, &s)?;
+        Ok(s)
+    })?;
     desktop_menu::configure(s.desktop_menu_enabled, s.quick_hide_enabled);
+    let _ = app.emit(events::SETTINGS_CHANGED, &s);
     Ok(enabled)
 }
 
 #[tauri::command]
 fn quick_hide_get(app: AppHandle) -> bool {
-    load_settings(&app).quick_hide_enabled
+    persistence::settings::load(&app).quick_hide_enabled
 }
 
 /// 开机自启状态（HKCU Run 值是否指向当前 exe）
@@ -242,14 +293,14 @@ fn widgets_set_active(window: tauri::Window, active: bool) {
 /// 绑定当前进程到 JobObject（KILL_ON_JOB_CLOSE）：主进程退出时操作系统自动杀所有子进程，
 /// 防止 WebView2 残留锁住 userDataDir 导致下次启动报 0x800700AA。
 fn bind_job_object() -> Option<windows::Win32::Foundation::HANDLE> {
+    use windows::core::PCWSTR;
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        SetInformationJobObject,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, PROCESS_ALL_ACCESS};
-    use windows::core::PCWSTR;
 
     unsafe {
         let job = match CreateJobObjectW(None, PCWSTR::null()) {
@@ -303,11 +354,9 @@ pub fn run() {
         }))
         .plugin({
             // 日志目录改到 Roaming（LocalAppData\...\logs 实测写入失败，文件恒 0 字节）
-            let log_dir = std::path::PathBuf::from(
-                std::env::var("APPDATA").unwrap_or_default(),
-            )
-            .join("com.luminadesk.app")
-            .join("logs");
+            let log_dir = std::path::PathBuf::from(std::env::var("APPDATA").unwrap_or_default())
+                .join("com.luminadesk.app")
+                .join("logs");
             let _ = std::fs::create_dir_all(&log_dir);
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
@@ -330,6 +379,13 @@ pub fn run() {
             desktop_menu_get,
             quick_hide_set,
             quick_hide_get,
+            settings_get,
+            settings_patch,
+            config_status,
+            glass_get,
+            glass_refresh,
+            display_list,
+            display_refresh,
             autostart_get,
             autostart_set,
             stats_subscribe,
@@ -382,8 +438,41 @@ pub fn run() {
             //    导致下次启动 create_container_window 报 0x800700AA。
             let _job = bind_job_object();
 
+            // 0.5 配置迁移：v1→v2、迁移前备份、失败回滚、未来版本只读。
+            //     必须在任何设置读取与窗口创建之前完成。
+            let config = persistence::migration::init(app.handle());
+            if config.read_only {
+                log::warn!("配置只读：{:?}", config.reason);
+            }
+
+            // 0.6 桌面层开关：尊重上次持久化状态；关闭时启动不挂载，看门狗也不重挂
+            let startup_settings = persistence::settings::load(app.handle());
+            desktop_layer::set_enabled(startup_settings.desktop_layer_enabled);
+            log::info!(
+                "desktop layer enabled at startup: {}",
+                startup_settings.desktop_layer_enabled
+            );
+
+            // 0.7 显示器注册表：容器/浮层几何与工作区统一从这里取，禁止各处自行查主屏
+            let displays = display::refresh();
+            log::info!(
+                "display registry initialized: {} monitor(s){}",
+                displays.len(),
+                displays
+                    .iter()
+                    .map(|d| format!(
+                        " [{} {}x{}@{}]",
+                        d.id, d.bounds.width, d.bounds.height, d.scale_factor
+                    ))
+                    .collect::<String>()
+            );
+
             // 1. 隐藏 shell 监听窗口（TaskbarCreated/DisplayChange/SettingChange/PowerBroadcast）
             let rx = shell_window::spawn_shell_listener();
+
+            // 1.5 毛玻璃监听：壁纸/显示器变化后 300ms 防抖重采样，低频指纹兜底。
+            //     采样只在纹理指纹变化时发生，未开启玻璃时直接返回不可用。
+            glass::spawn_watcher(app.handle().clone());
 
             // 2. 看门狗线程（5s 校验 + 事件驱动重挂）
             let handle = app.handle().clone();
@@ -429,38 +518,42 @@ pub fn run() {
                 // 启动时按持久化设置决定是否恢复；接管开启时随后会立即重新隐藏
                 commands::heal_desktop_icons_on_startup(app.handle());
             }
-            let handle = app.handle().clone();
-            std::thread::Builder::new()
-                .name("layer-attach".into())
-                .spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(600));
-                    // 预挂载：show + 清框架 + 停屏外（原生窗口无 tao 样式重算，逻辑简化）
-                    if let Some(hwnd) = desktop_layer::container_hwnd(&handle) {
-                        desktop_layer::prepare_pre_attach(hwnd);
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(1500));
-                    match desktop_layer::attach_container(&handle, "startup") {
-                        Ok(_) => {
-                            let status = desktop_layer::layer_status(&handle);
-                            log::info!("startup status:\n{status}");
+            if startup_settings.desktop_layer_enabled {
+                let handle = app.handle().clone();
+                std::thread::Builder::new()
+                    .name("layer-attach".into())
+                    .spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(600));
+                        // 预挂载：show + 清框架 + 停屏外（原生窗口无 tao 样式重算，逻辑简化）
+                        if let Some(hwnd) = desktop_layer::container_hwnd(&handle) {
+                            desktop_layer::prepare_pre_attach(hwnd);
                         }
-                        Err(e) => log::warn!("startup attach failed: {e}"),
-                    }
-                    // 启动自愈与挂载结果无关：上次崩溃/强杀烧进壁纸的残帧
-                    // （桌面上删不掉的图标/窗口）必须清除，挂载失败时残帧更显眼。
-                    // 正常重启时 dirty_exit=false，跳过重绘避免壁纸闪烁。
-                    if dirty_exit {
-                        if utils::wallpaper::startup_self_heal(
-                            utils::wallpaper::STARTUP_HEAL_DELAY,
-                            std::thread::sleep,
-                            utils::wallpaper::refresh_wallpaper,
-                        ) {
-                            log::info!("startup wallpaper self-heal done");
-                        } else {
-                            log::warn!("startup wallpaper self-heal failed");
+                        std::thread::sleep(std::time::Duration::from_millis(1500));
+                        match desktop_layer::attach_container(&handle, "startup") {
+                            Ok(_) => {
+                                let status = desktop_layer::layer_status(&handle);
+                                log::info!("startup status:\n{status}");
+                            }
+                            Err(e) => log::warn!("startup attach failed: {e}"),
                         }
-                    }
-                })?;
+                        // 启动自愈与挂载结果无关：上次崩溃/强杀烧进壁纸的残帧
+                        // （桌面上删不掉的图标/窗口）必须清除，挂载失败时残帧更显眼。
+                        // 正常重启时 dirty_exit=false，跳过重绘避免壁纸闪烁。
+                        if dirty_exit {
+                            if utils::wallpaper::startup_self_heal(
+                                utils::wallpaper::STARTUP_HEAL_DELAY,
+                                std::thread::sleep,
+                                utils::wallpaper::refresh_wallpaper,
+                            ) {
+                                log::info!("startup wallpaper self-heal done");
+                            } else {
+                                log::warn!("startup wallpaper self-heal failed");
+                            }
+                        }
+                    })?;
+            } else {
+                log::info!("desktop layer disabled at startup — skip attach");
+            }
 
             // 4. 桌面目录文件监听（300ms 去抖 → fs-changed 事件）
             match commands::desktop_dir_path() {
@@ -478,7 +571,7 @@ pub fn run() {
 
             // 6. 桌面右键替换 + 双击空白隐藏：共用钩子线程（默认不安装，设置开关后按需安装/卸载）
             desktop_menu::init(app.handle().clone());
-            let settings = load_settings(app.handle());
+            let settings = persistence::settings::load(app.handle());
             desktop_menu::configure(settings.desktop_menu_enabled, settings.quick_hide_enabled);
 
             // 7. 小组件层：组件固定走浮层窗口（合并进容器模式已下线，见上方注释）
@@ -488,8 +581,13 @@ pub fn run() {
 
             // 8. 控制窗口改为纯托盘懒加载：桌面常驻部分不再额外常开一个 WebView2
             //    （托盘「打开控制台」按需创建，显著降低常驻内存）
-            // 9. 接管桌面图标：按上次持久化状态隐藏系统图标（退出时恢复）
-            commands::apply_saved_desktop_icons(app.handle());
+            // 9. 接管桌面图标：仅在桌面层启用时按持久化状态隐藏系统图标；
+            //    层未启用时保持系统图标可见，避免“图标隐藏 + 层未挂载”导致桌面空白
+            if startup_settings.desktop_layer_enabled {
+                commands::apply_saved_desktop_icons(app.handle());
+            } else {
+                commands::restore_desktop_icons();
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
