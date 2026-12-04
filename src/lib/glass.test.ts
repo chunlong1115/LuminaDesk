@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  GLASS_FRAME_MONITOR,
   blurForTier,
   glassGeometry,
   glassUsable,
   isFrameBudgetExceeded,
   padForBlur,
+  shouldAutoDegrade,
+  summarizeFrameSamples,
   type GlassTexture,
   type RectPx,
 } from "./glass";
@@ -147,5 +150,52 @@ describe("isFrameBudgetExceeded", () => {
     expect(isFrameBudgetExceeded(20.1, 0.02)).toBe(true);
     expect(isFrameBudgetExceeded(16.6, 0.11)).toBe(true);
     expect(isFrameBudgetExceeded(Number.NaN, 0)).toBe(false);
+  });
+});
+
+describe("summarizeFrameSamples", () => {
+  it("ignores long throttle gaps instead of counting them as dropped frames", () => {
+    // 窗口被遮挡 → rAF 被节流成 1fps：这些 1000ms 间隔必须被剔除
+    const summary = summarizeFrameSamples([1000, 1000, 1000, 16, 16, 16]);
+    expect(summary.validSamples).toBe(3);
+    expect(summary.droppedSamples).toBe(0);
+    expect(summary.avgMs).toBeCloseTo(16, 5);
+  });
+
+  it("counts genuinely slow frames between 50ms and 100ms", () => {
+    const summary = summarizeFrameSamples([16, 60, 16, 80, 16]);
+    expect(summary.validSamples).toBe(5);
+    expect(summary.droppedSamples).toBe(2);
+    expect(summary.avgMs).toBeCloseTo(37.6, 5);
+  });
+
+  it("returns an empty summary for no valid samples", () => {
+    const summary = summarizeFrameSamples([0, -1, Number.NaN, 500]);
+    expect(summary.validSamples).toBe(0);
+    expect(summary.avgMs).toBe(0);
+  });
+});
+
+describe("shouldAutoDegrade", () => {
+  const frames = (count: number, value: number) => Array.from({ length: count }, () => value);
+
+  it("does not degrade when frames are within budget", () => {
+    expect(shouldAutoDegrade(summarizeFrameSamples(frames(120, 16)))).toBe(false);
+  });
+
+  it("degrades when average frame time exceeds budget with enough samples", () => {
+    expect(shouldAutoDegrade(summarizeFrameSamples(frames(120, 25)))).toBe(true);
+  });
+
+  it("degrades when dropped-frame ratio exceeds 10% with enough samples", () => {
+    const intervals = [...frames(100, 16), ...frames(20, 60)];
+    expect(shouldAutoDegrade(summarizeFrameSamples(intervals))).toBe(true);
+  });
+
+  it("does not degrade on too few samples (occluded window regression)", () => {
+    // 3 个有效帧 + 若干长停顿：不满足最小样本数，绝不能降档
+    expect(summarizeFrameSamples([1000, 16, 16, 16, 1000]).validSamples).toBe(3);
+    expect(GLASS_FRAME_MONITOR.minSamples).toBeGreaterThan(3);
+    expect(shouldAutoDegrade(summarizeFrameSamples([1000, 16, 16, 16, 1000]))).toBe(false);
   });
 });

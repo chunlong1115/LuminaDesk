@@ -1,5 +1,10 @@
 import { create } from "zustand";
-import { isFrameBudgetExceeded, type GlassTexture } from "../lib/glass";
+import {
+  GLASS_FRAME_MONITOR,
+  shouldAutoDegrade,
+  summarizeFrameSamples,
+  type GlassTexture,
+} from "../lib/glass";
 import {
   EVENTS,
   glassGet,
@@ -30,34 +35,40 @@ let hydrated = false;
 /**
  * 启动 3 秒帧时间采样（规范 2.3）：平均帧时间 > 20ms 或掉帧率 > 10%
  * 时自动降档（关闭模糊，保留纹理）。单向降档，避免反复抖动。
+ *
+ * 防误判：
+ * - 窗口不可见时不采样；
+ * - 剔除 >100ms 的节流停顿，不把「被遮挡」当成渲染慢；
+ * - 有效样本不足 60 帧时不做判定。
  */
 function monitorFrames(): void {
   if (typeof requestAnimationFrame !== "function") return;
-  const samples: number[] = [];
-  let dropped = 0;
+  if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+
+  const intervals: number[] = [];
   let last = performance.now();
   const start = last;
 
   const tick = (now: number) => {
     const dt = now - last;
     last = now;
-    // 过长的停顿（窗口被遮挡/断点）不计入平均值，只记为掉帧
-    if (dt > 0 && dt <= 100) samples.push(dt);
-    else if (dt > 100) dropped += 1;
+    if (dt > 0) intervals.push(dt);
 
-    if (now - start < 3000) {
+    if (now - start < GLASS_FRAME_MONITOR.durationMs) {
       requestAnimationFrame(tick);
       return;
     }
-    const avg = samples.length > 0 ? samples.reduce((a, b) => a + b, 0) / samples.length : 0;
-    const total = samples.length + dropped;
-    const ratio = total > 0 ? dropped / total : 0;
-    if (isFrameBudgetExceeded(avg, ratio)) {
-      useGlass.setState({ degraded: true });
-      console.info(
-        `[lumina] glass auto-degraded: avg=${avg.toFixed(1)}ms dropped=${(ratio * 100).toFixed(0)}%`,
-      );
-    }
+    if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+
+    const summary = summarizeFrameSamples(intervals);
+    if (!shouldAutoDegrade(summary)) return;
+    useGlass.setState({ degraded: true });
+    const ratio = summary.droppedSamples / summary.validSamples;
+    console.info(
+      `[lumina] glass auto-degraded: avg=${summary.avgMs.toFixed(1)}ms dropped=${(
+        ratio * 100
+      ).toFixed(0)}% samples=${summary.validSamples}`,
+    );
   };
 
   requestAnimationFrame((t) => {

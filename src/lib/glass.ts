@@ -134,3 +134,54 @@ export function isFrameBudgetExceeded(avgMs: number, droppedRatio: number): bool
   if (!Number.isFinite(avgMs) || !Number.isFinite(droppedRatio)) return false;
   return avgMs > 20 || droppedRatio > 0.1;
 }
+
+/** 帧时间采样参数（规范 2.3 的工程化实现） */
+export const GLASS_FRAME_MONITOR = {
+  /** 启动后采样窗口 */
+  durationMs: 3000,
+  /** 超过此间隔视为窗口节流/停顿，不计入渲染帧，避免遮挡时误判 */
+  longGapMs: 100,
+  /** 视为慢帧的帧时间（60Hz 预算约 16.7ms） */
+  dropThresholdMs: 50,
+  /** 低于此样本数不做判定（窗口被遮挡时 rAF 会节流到很低频率） */
+  minSamples: 60,
+} as const;
+
+export interface FrameSampleSummary {
+  /** 有效渲染帧样本数（已剔除节流停顿） */
+  validSamples: number;
+  /** 其中的慢帧数 */
+  droppedSamples: number;
+  /** 有效样本平均帧时间 */
+  avgMs: number;
+}
+
+/**
+ * 汇总 rAF 间隔：剔除超长停顿（窗口遮挡/断点/系统挂起），统计慢帧比例。
+ * 关键：长停顿既不计入平均值，也不计为掉帧，避免「窗口被其他应用遮挡 →
+ * rAF 被节流 → 玻璃被永久降档」的误判。
+ */
+export function summarizeFrameSamples(intervals: number[]): FrameSampleSummary {
+  const { longGapMs, dropThresholdMs } = GLASS_FRAME_MONITOR;
+  let validSamples = 0;
+  let droppedSamples = 0;
+  let sum = 0;
+  for (const dt of intervals) {
+    if (!Number.isFinite(dt) || dt <= 0 || dt > longGapMs) continue;
+    validSamples += 1;
+    sum += dt;
+    if (dt > dropThresholdMs) droppedSamples += 1;
+  }
+  return {
+    validSamples,
+    droppedSamples,
+    avgMs: validSamples > 0 ? sum / validSamples : 0,
+  };
+}
+
+/** 是否自动降档：样本充足且平均帧时间/掉帧率超预算。 */
+export function shouldAutoDegrade(summary: FrameSampleSummary): boolean {
+  if (summary.validSamples < GLASS_FRAME_MONITOR.minSamples) return false;
+  const ratio = summary.droppedSamples / summary.validSamples;
+  return isFrameBudgetExceeded(summary.avgMs, ratio);
+}
