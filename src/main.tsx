@@ -1,5 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import "./styles/tokens.css";
 import { isOverlayRole } from "./lib/windowRole";
 import { ControlPage } from "./windows/control/ControlPage";
 import { ContainerPage } from "./windows/container/ContainerPage";

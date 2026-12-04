@@ -59,6 +59,7 @@
     rgba(255, 255, 255, 0)
   );
   pointer-events: none;
+  z-index: 2;
 }
 
 /* 图标拖拽悬停在盒子上：描边高亮整个可放置区域（同时覆盖锁定态样式） */
@@ -88,6 +89,8 @@
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   cursor: move;
   touch-action: none;
+  position: relative;
+  z-index: 1;
 }
 
 .locked .header {
@@ -196,6 +199,8 @@
   min-height: 0;
   padding: 4px 10px 12px;
   overflow-y: auto;
+  position: relative;
+  z-index: 1;
 }
 
 /* 窄滚动条，避免占用网格宽度 */
@@ -365,6 +370,7 @@
   height: 14px;
   cursor: nwse-resize;
   touch-action: none;
+  z-index: 3;
 }
 
 .resize::after {

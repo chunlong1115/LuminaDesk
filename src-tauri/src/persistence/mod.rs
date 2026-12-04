@@ -1,14 +1,93 @@
 //! 持久化：JSON 原子写入（tmp→sync_all→rename，保留 .bak 回退）。
 //! 阶段 1 交付本模块 + 单元测试；Store trait 在引入新存储后端时替换实现。
 
+pub mod migration;
 pub mod models;
+pub mod settings;
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+
+/// 当前配置 schema 版本（M1 起统一为 2）
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+
+/// serde 缺省值：旧文件没有版本号时按 v1 处理
+pub fn default_schema_version() -> u32 {
+    1
+}
+
+/// 屏内布局的缺省显示器标识（v1 数据全部归入主屏）
+pub fn default_display_id() -> String {
+    "primary".into()
+}
+
+/// 配置只读状态：迁移失败或遇到更高版本时禁止写回，保护用户数据
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ConfigStatus {
+    pub read_only: bool,
+    pub schema_version: u32,
+    pub reason: Option<String>,
+    pub config_dir: Option<String>,
+}
+
+impl Default for ConfigStatus {
+    fn default() -> Self {
+        Self {
+            read_only: false,
+            schema_version: CURRENT_SCHEMA_VERSION,
+            reason: None,
+            config_dir: None,
+        }
+    }
+}
+
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
+static CONFIG_STATUS: Mutex<ConfigStatus> = Mutex::new(ConfigStatus {
+    read_only: false,
+    schema_version: CURRENT_SCHEMA_VERSION,
+    reason: None,
+    config_dir: None,
+});
+
+pub fn set_config_status(status: ConfigStatus) {
+    let mut guard = CONFIG_STATUS.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = status;
+}
+
+pub fn config_status() -> ConfigStatus {
+    CONFIG_STATUS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+pub fn is_read_only() -> bool {
+    config_status().read_only
+}
+
+/// 写入门禁：只读模式下拒绝所有配置写入
+pub fn guard_write() -> Result<(), String> {
+    let status = config_status();
+    if status.read_only {
+        return Err(format!(
+            "配置处于只读模式：{}",
+            status.reason.unwrap_or_else(|| "未知原因".into())
+        ));
+    }
+    Ok(())
+}
+
+/// 单写者事务：先检查只读，再串行执行「读 → 改 → 写」，避免并发丢更新
+pub fn with_config_write<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    guard_write()?;
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    f()
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {

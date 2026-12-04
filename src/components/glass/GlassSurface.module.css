@@ -1,0 +1,39 @@
+/* 共享壁纸纹理层：裁到面板圆角内，纯色/噪点兜底，永不出现黑块或全透明 */
+
+.surface {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* 模糊层：尺寸/位置/背景由 GlassSurface 内联计算（面板 + 四周外扩） */
+.blur {
+  position: absolute;
+  background-repeat: no-repeat;
+  transform: translateZ(0);
+  will-change: filter;
+}
+
+/* 纯色半透明层：保证文字可读，也是采样失败时的兜底 */
+.tint {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(22, 25, 32, 0.18),
+    rgba(10, 12, 16, 0.34)
+  );
+}
+
+/* 轻噪点：避免大面积纯色出现色带，采样失败时仍有质感 */
+.noise {
+  position: absolute;
+  inset: 0;
+  opacity: 0.045;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 120px 120px;
+  mix-blend-mode: overlay;
+}

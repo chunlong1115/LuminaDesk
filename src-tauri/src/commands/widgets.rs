@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::persistence::{atomic_write, load_with_fallback};
+use crate::persistence::{
+    atomic_write, default_display_id, load_with_fallback, with_config_write, CURRENT_SCHEMA_VERSION,
+};
 
 /// 盒子尺寸上下限（逻辑像素；与前端 lib/widgetLayout.ts 对齐）
 pub const MIN_WIDGET_W: i32 = 160;
@@ -36,6 +38,9 @@ pub struct WidgetConfig {
     /// 用户自定义名称（空时按 kind 显示默认标签；serde default 保证旧配置向后兼容）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// 所属显示器（v2 新增；旧数据迁移为 primary）
+    #[serde(default = "crate::persistence::default_display_id")]
+    pub display_id: String,
 }
 
 /// 便签（w/h 为逻辑尺寸，缩放范围由前端 clampNoteSize 钳制）
@@ -58,11 +63,25 @@ pub struct TodoItem {
 }
 
 /// 组件持久化数据（widgets.json）
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct WidgetStore {
+    /// 配置版本；旧文件缺省按 1 处理
+    #[serde(default = "crate::persistence::default_schema_version")]
+    pub schema_version: u32,
     pub widgets: Vec<WidgetConfig>,
     pub notes: Vec<NoteItem>,
     pub todos: Vec<TodoItem>,
+}
+
+impl Default for WidgetStore {
+    fn default() -> Self {
+        Self {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            widgets: Vec::new(),
+            notes: Vec::new(),
+            todos: Vec::new(),
+        }
+    }
 }
 
 /// widgets 配置变更广播（跨窗口：管理页改 → 容器/浮层重渲染）
@@ -106,6 +125,7 @@ pub(crate) fn default_widgets() -> Vec<WidgetConfig> {
             collapsed: false,
             locked: false,
             name: None,
+            display_id: default_display_id(),
         }
     })
     .collect()
@@ -173,7 +193,9 @@ pub(crate) fn load_store_at(path: &Path) -> Option<WidgetStore> {
 
 /// 纯函数：原子写入——可单测
 pub(crate) fn save_store_at(path: &Path, store: &WidgetStore) -> Result<(), String> {
-    atomic_write(path, store).map_err(|e| e.to_string())
+    let mut next = store.clone();
+    next.schema_version = CURRENT_SCHEMA_VERSION;
+    atomic_write(path, &next).map_err(|e| e.to_string())
 }
 
 /// 旧配置尺寸回填（w/h 缺失为 0）+ 上下限钳位
@@ -187,6 +209,9 @@ pub(crate) fn normalize_widget(mut cfg: WidgetConfig) -> WidgetConfig {
     }
     cfg.w = cfg.w.clamp(MIN_WIDGET_W, MAX_WIDGET_SIZE);
     cfg.h = cfg.h.clamp(MIN_WIDGET_H, MAX_WIDGET_SIZE);
+    if cfg.display_id.trim().is_empty() {
+        cfg.display_id = default_display_id();
+    }
     cfg
 }
 
@@ -196,6 +221,9 @@ pub(crate) fn normalize_widget(mut cfg: WidgetConfig) -> WidgetConfig {
 pub(crate) fn load_or_default(path: &Path) -> WidgetStore {
     load_store_at(path)
         .map(|mut s| {
+            if s.schema_version == 0 {
+                s.schema_version = 1;
+            }
             let legacy = s.widgets.iter().any(|w| w.w <= 0 || w.h <= 0);
             s.widgets = if legacy {
                 default_widgets()
@@ -226,24 +254,28 @@ pub fn widgets_upsert(app: AppHandle, config: WidgetConfig) -> Result<Vec<Widget
     if !is_valid_kind(&config.kind) {
         return Err(format!("unknown widget kind: {}", config.kind));
     }
-    let p = store_path(&app)?;
-    let mut store = load_or_default(&p);
-    store.widgets = upsert_widget(&store.widgets, &config);
-    save_store_at(&p, &store)?;
-    let widgets = store.widgets;
-    let _ = app.emit(WIDGETS_CHANGED, widgets.clone());
-    Ok(widgets)
+    with_config_write(|| {
+        let p = store_path(&app)?;
+        let mut store = load_or_default(&p);
+        store.widgets = upsert_widget(&store.widgets, &config);
+        save_store_at(&p, &store)?;
+        let widgets = store.widgets;
+        let _ = app.emit(WIDGETS_CHANGED, widgets.clone());
+        Ok(widgets)
+    })
 }
 
 #[tauri::command]
 pub fn widgets_remove(app: AppHandle, id: String) -> Result<Vec<WidgetConfig>, String> {
-    let p = store_path(&app)?;
-    let mut store = load_or_default(&p);
-    store.widgets = remove_widget(&store.widgets, &id);
-    save_store_at(&p, &store)?;
-    let widgets = store.widgets;
-    let _ = app.emit(WIDGETS_CHANGED, widgets.clone());
-    Ok(widgets)
+    with_config_write(|| {
+        let p = store_path(&app)?;
+        let mut store = load_or_default(&p);
+        store.widgets = remove_widget(&store.widgets, &id);
+        save_store_at(&p, &store)?;
+        let widgets = store.widgets;
+        let _ = app.emit(WIDGETS_CHANGED, widgets.clone());
+        Ok(widgets)
+    })
 }
 
 // ---- 便签命令（单窗口编辑，不广播） ----
@@ -259,20 +291,24 @@ pub fn notes_list(app: AppHandle) -> Vec<NoteItem> {
 
 #[tauri::command]
 pub fn notes_upsert(app: AppHandle, note: NoteItem) -> Result<Vec<NoteItem>, String> {
-    let p = store_path(&app)?;
-    let mut store = load_store_at(&p).unwrap_or_default();
-    store.notes = upsert_note(&store.notes, &note);
-    save_store_at(&p, &store)?;
-    Ok(store.notes)
+    with_config_write(|| {
+        let p = store_path(&app)?;
+        let mut store = load_store_at(&p).unwrap_or_default();
+        store.notes = upsert_note(&store.notes, &note);
+        save_store_at(&p, &store)?;
+        Ok(store.notes)
+    })
 }
 
 #[tauri::command]
 pub fn notes_remove(app: AppHandle, id: String) -> Result<Vec<NoteItem>, String> {
-    let p = store_path(&app)?;
-    let mut store = load_store_at(&p).unwrap_or_default();
-    store.notes = remove_note(&store.notes, &id);
-    save_store_at(&p, &store)?;
-    Ok(store.notes)
+    with_config_write(|| {
+        let p = store_path(&app)?;
+        let mut store = load_store_at(&p).unwrap_or_default();
+        store.notes = remove_note(&store.notes, &id);
+        save_store_at(&p, &store)?;
+        Ok(store.notes)
+    })
 }
 
 // ---- 待办命令（单窗口编辑，不广播） ----
@@ -288,20 +324,24 @@ pub fn todos_list(app: AppHandle) -> Vec<TodoItem> {
 
 #[tauri::command]
 pub fn todos_upsert(app: AppHandle, todo: TodoItem) -> Result<Vec<TodoItem>, String> {
-    let p = store_path(&app)?;
-    let mut store = load_store_at(&p).unwrap_or_default();
-    store.todos = upsert_todo(&store.todos, &todo);
-    save_store_at(&p, &store)?;
-    Ok(store.todos)
+    with_config_write(|| {
+        let p = store_path(&app)?;
+        let mut store = load_store_at(&p).unwrap_or_default();
+        store.todos = upsert_todo(&store.todos, &todo);
+        save_store_at(&p, &store)?;
+        Ok(store.todos)
+    })
 }
 
 #[tauri::command]
 pub fn todos_remove(app: AppHandle, id: String) -> Result<Vec<TodoItem>, String> {
-    let p = store_path(&app)?;
-    let mut store = load_store_at(&p).unwrap_or_default();
-    store.todos = remove_todo(&store.todos, &id);
-    save_store_at(&p, &store)?;
-    Ok(store.todos)
+    with_config_write(|| {
+        let p = store_path(&app)?;
+        let mut store = load_store_at(&p).unwrap_or_default();
+        store.todos = remove_todo(&store.todos, &id);
+        save_store_at(&p, &store)?;
+        Ok(store.todos)
+    })
 }
 
 #[cfg(test)]
@@ -333,6 +373,7 @@ mod tests {
             collapsed: false,
             locked: false,
             name: None,
+            display_id: default_display_id(),
         }
     }
 
@@ -382,6 +423,7 @@ mod tests {
             collapsed: false,
             locked: false,
             name: None,
+            display_id: default_display_id(),
         };
         assert_eq!(normalize_widget(old), cfg("clock", 0, 0));
         // 过小 → 下限；过大 → 上限
@@ -419,6 +461,7 @@ mod tests {
                 widgets: vec![legacy],
                 notes: vec![note("n1", "a")],
                 todos: vec![todo("t1", "x")],
+                ..Default::default()
             },
         )
         .unwrap();
@@ -507,6 +550,7 @@ mod tests {
             widgets: vec![cfg("clock", 1, 2)],
             notes: vec![note("n1", "hi")],
             todos: vec![todo("t1", "buy milk")],
+            ..Default::default()
         };
         save_store_at(&path, &store).unwrap();
         assert_eq!(load_store_at(&path), Some(store));

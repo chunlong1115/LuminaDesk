@@ -1,5 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { GlassTexture } from "./glass";
+
+export type { GlassTexture };
 
 /**
  * 全部 invoke/event 的类型化封装（唯一 IPC 入口）。
@@ -20,6 +23,8 @@ export interface LayoutEntry {
   path: string;
   x: number;
   y: number;
+  /** 所属显示器（v2；旧数据由 Rust 迁移为 primary） */
+  display_id?: string;
 }
 
 export interface GroupEntry {
@@ -32,6 +37,8 @@ export interface GroupEntry {
   h: number;
   locked: boolean;
   item_paths: string[];
+  /** 所属显示器（v2；旧数据由 Rust 迁移为 primary） */
+  display_id?: string;
 }
 
 export interface StatsSample {
@@ -65,6 +72,8 @@ export interface WidgetConfig {
   locked: boolean;
   /** 用户自定义名称；空时按 kind 显示默认标签 */
   name?: string;
+  /** 所属显示器（v2；旧数据由 Rust 迁移为 primary） */
+  display_id?: string;
 }
 
 /** 便签（与 Rust commands::widgets::NoteItem 对齐） */
@@ -82,6 +91,81 @@ export interface TodoItem {
   id: string;
   text: string;
   done: boolean;
+}
+
+/** 应用设置 v2（与 Rust persistence::models::Settings 对齐） */
+export interface AppSettings {
+  schema_version: number;
+  desktop_layer_enabled: boolean;
+  container_opacity: number;
+  theme_mode: "light" | "dark" | "system" | string;
+  accent_color: string;
+  selected_icon_background: "light" | "dark" | string;
+  icon_opacity: number;
+  label_opacity: number;
+  icon_glow: boolean;
+  hide_extension: boolean;
+  font_family: string;
+  font_size: number;
+  grid_width: number;
+  grid_height: number;
+  glass_enabled: boolean;
+  glass_tier: "auto" | "high" | "balanced" | "performance" | string;
+  selected_glass: boolean;
+  backup_enabled: boolean;
+  backup_retention: number;
+  preferred_display: "primary" | "cursor" | string;
+  secondary_display_enabled: boolean;
+  desktop_menu_enabled: boolean;
+  quick_hide_enabled: boolean;
+}
+
+/** 配置健康状态（只读模式用于 UI 提示） */
+export interface ConfigStatus {
+  read_only: boolean;
+  schema_version: number;
+  reason: string | null;
+  config_dir: string | null;
+}
+
+/** 物理像素矩形（虚拟桌面绝对坐标） */
+export interface RectPx {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 工作区相对整屏的缩进（任务栏/停靠栏） */
+export interface DisplayInsets {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** 单台显示器（与 Rust display::DisplayInfo 对齐） */
+export interface DisplayInfo {
+  /** 稳定标识（跨会话：设备名优先） */
+  id: string;
+  device_name: string;
+  name: string;
+  primary: boolean;
+  /** 整屏边界（物理像素） */
+  bounds: RectPx;
+  /** 工作区（物理像素，已扣除任务栏） */
+  work_area: RectPx;
+  dpi: number;
+  /** 缩放因子（dpi / 96） */
+  scale_factor: number;
+  last_seen: number;
+}
+
+/** 显示器注册表快照（`lumina://display-changed` 的 payload） */
+export interface DisplaySnapshot {
+  displays: DisplayInfo[];
+  primary_id: string | null;
+  virtual_bounds: RectPx | null;
 }
 
 /** 全局媒体会话快照（与 Rust media::MediaSnapshot 对齐） */
@@ -131,6 +215,43 @@ export async function quickHideSet(enabled: boolean): Promise<boolean> {
 
 export async function quickHideGet(): Promise<boolean> {
   return invoke("quick_hide_get");
+}
+
+/** 读取完整设置快照（Rust 为唯一数据源） */
+export async function settingsGet(): Promise<AppSettings> {
+  return invoke("settings_get");
+}
+
+/** 合并式更新设置；未知字段忽略，只读模式下会拒绝 */
+export async function settingsPatch(
+  patch: Partial<AppSettings>,
+): Promise<AppSettings> {
+  return invoke("settings_patch", { patch });
+}
+
+/** 配置迁移/只读状态 */
+export async function configStatus(): Promise<ConfigStatus> {
+  return invoke("config_status");
+}
+
+/** 共享壁纸纹理（每屏一张，前端按虚拟桌面坐标裁剪到各玻璃面板） */
+export async function glassGet(): Promise<GlassTexture> {
+  return invoke("glass_get");
+}
+
+/** 强制重新采样壁纸纹理并广播 `lumina://glass-changed` */
+export async function glassRefresh(): Promise<GlassTexture> {
+  return invoke("glass_refresh");
+}
+
+/** 显示器注册表快照（枚举 + 工作区 + DPI + 稳定标识） */
+export async function displayList(): Promise<DisplaySnapshot> {
+  return invoke("display_list");
+}
+
+/** 手动重新枚举显示器并广播 `lumina://display-changed` */
+export async function displayRefresh(): Promise<DisplaySnapshot> {
+  return invoke("display_refresh");
 }
 
 /** 开机自启：当前是否已按本程序路径写入 HKCU Run */
@@ -382,6 +503,8 @@ export const EVENTS = {
   desktopIconsChanged: "lumina://desktop-icons-changed",
   widgetsChanged: "lumina://widgets-changed",
   mediaChanged: "lumina://media-changed",
+  settingsChanged: "lumina://settings-changed",
+  glassChanged: "lumina://glass-changed",
   reattachLimit: "lumina://reattach-limit",
   desktopMenuClick: "lumina://desktop-menu-click",
   desktopQuickHide: "lumina://desktop-quick-hide",

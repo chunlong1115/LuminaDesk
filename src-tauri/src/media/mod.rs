@@ -16,8 +16,7 @@ use tauri::{AppHandle, Emitter};
 
 use windows::Foundation::TimeSpan;
 use windows::Media::Control::{
-    GlobalSystemMediaTransportControlsSession,
-    GlobalSystemMediaTransportControlsSessionManager,
+    GlobalSystemMediaTransportControlsSession, GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionMediaProperties,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
@@ -336,7 +335,10 @@ fn snapshot_for(
             let end = t.EndTime().map(timespan_to_ms).unwrap_or(0);
             let pos = t.Position().map(timespan_to_ms).unwrap_or(0);
             let duration = end.saturating_sub(start);
-            (clamp_progress(pos.saturating_sub(start), duration), duration)
+            (
+                clamp_progress(pos.saturating_sub(start), duration),
+                duration,
+            )
         })
         .unwrap_or((0, 0));
 
@@ -348,7 +350,9 @@ fn snapshot_for(
         Some(p) => (
             p.Title().map(|h| h.to_string_lossy()).unwrap_or_default(),
             p.Artist().map(|h| h.to_string_lossy()).unwrap_or_default(),
-            p.AlbumTitle().map(|h| h.to_string_lossy()).unwrap_or_default(),
+            p.AlbumTitle()
+                .map(|h| h.to_string_lossy())
+                .unwrap_or_default(),
         ),
         None => (String::new(), String::new(), String::new()),
     };
@@ -374,7 +378,9 @@ fn snapshot_for(
 }
 
 /// 读取 SMTC 缩略图并转 data URL；任何一步失败都返回 None（封面缺失不影响其他信息）。
-fn read_thumbnail(props: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Option<String> {
+fn read_thumbnail(
+    props: &GlobalSystemMediaTransportControlsSessionMediaProperties,
+) -> Option<String> {
     let reference = props.Thumbnail().ok()?;
     let stream = reference.OpenReadAsync().ok()?.get().ok()?;
     let size = stream.Size().ok()?;
@@ -449,7 +455,12 @@ mod tests {
 
     #[test]
     fn timespan_converts_ticks_to_ms() {
-        assert_eq!(timespan_to_ms(TimeSpan { Duration: 10_000_000 }), 1000);
+        assert_eq!(
+            timespan_to_ms(TimeSpan {
+                Duration: 10_000_000
+            }),
+            1000
+        );
         assert_eq!(timespan_to_ms(TimeSpan { Duration: 0 }), 0);
         assert_eq!(timespan_to_ms(TimeSpan { Duration: -5000 }), 0);
     }
@@ -463,7 +474,10 @@ mod tests {
 
     #[test]
     fn image_mime_sniffing() {
-        assert_eq!(guess_image_mime(&[0x89, b'P', b'N', b'G', 0x0D]), "image/png");
+        assert_eq!(
+            guess_image_mime(&[0x89, b'P', b'N', b'G', 0x0D]),
+            "image/png"
+        );
         assert_eq!(guess_image_mime(&[0xFF, 0xD8, 0xFF, 0xE0]), "image/jpeg");
         assert_eq!(guess_image_mime(b"GIF89a"), "image/gif");
         let mut webp = b"RIFF".to_vec();
