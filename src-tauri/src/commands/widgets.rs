@@ -94,7 +94,7 @@ pub const VALID_KINDS: [&str; 6] = ["clock", "date", "cpuMem", "notes", "todo", 
 pub(crate) fn default_size(kind: &str) -> (i32, i32) {
     match kind {
         "clock" => (200, 96),
-        "date" => (220, 96),
+        "date" => (300, 360),
         "cpuMem" => (240, 160),
         "notes" => (300, 240),
         "music" => (280, 176),
@@ -106,10 +106,10 @@ pub(crate) fn default_size(kind: &str) -> (i32, i32) {
 pub(crate) fn default_widgets() -> Vec<WidgetConfig> {
     [
         ("clock", 1696, 24),
-        ("date", 1676, 128),
-        ("cpuMem", 1656, 232),
+        ("date", 1604, 128),
+        ("cpuMem", 1624, 496),
         ("notes", 1300, 340),
-        ("todo", 1616, 400),
+        ("todo", 1616, 664),
         ("music", 1300, 592),
     ]
     .into_iter()
@@ -401,10 +401,10 @@ mod tests {
         let ws = default_widgets();
         assert_eq!(ws.len(), 6);
         assert_eq!(ws[0], cfg("clock", 1696, 24));
-        assert_eq!(ws[1], cfg("date", 1676, 128));
-        assert_eq!(ws[2], cfg("cpuMem", 1656, 232));
+        assert_eq!(ws[1], cfg("date", 1604, 128));
+        assert_eq!(ws[2], cfg("cpuMem", 1624, 496));
         assert_eq!(ws[3], cfg("notes", 1300, 340));
-        assert_eq!(ws[4], cfg("todo", 1616, 400));
+        assert_eq!(ws[4], cfg("todo", 1616, 664));
         assert_eq!(ws[5], cfg("music", 1300, 592));
         // id 与 kind 一致（默认组件）
         assert!(ws.iter().all(|w| w.id == w.kind));

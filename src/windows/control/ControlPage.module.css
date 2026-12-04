@@ -1,8 +1,10 @@
 /* 控制台：左侧导航 + 右侧分组卡片。所有颜色/间距/圆角取自 tokens.css。 */
 
+/* 注意：#root 必须用 :global 包裹，否则会被 CSS Modules 哈希成 #_root_xxx，
+   根节点拿不到高度，控制台内容会被 body 的 overflow:hidden 直接裁掉且无滚动条。 */
 html,
 body,
-#root {
+:global(#root) {
   height: 100%;
   margin: 0;
 }
@@ -16,9 +18,13 @@ body {
 }
 
 .shell {
+  /* 固定到视口，不依赖 #root 的百分比高度；即使宿主高度异常也能滚动 */
+  position: fixed;
+  inset: 0;
   display: flex;
-  height: 100%;
+  height: 100vh;
   min-height: 0;
+  overflow: hidden;
   background:
     radial-gradient(1200px 520px at 10% -12%, rgba(84, 122, 255, 0.18), transparent 62%),
     radial-gradient(900px 420px at 100% 0%, rgba(56, 189, 248, 0.1), transparent 55%),
@@ -91,6 +97,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .navItem {
@@ -153,6 +162,7 @@ body {
 .main {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -211,17 +221,27 @@ body {
 }
 
 .content {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   width: 100%;
   max-width: 760px;
   margin: 0 auto;
   padding: 0 24px 24px;
   box-sizing: border-box;
-  overflow-y: auto;
+  /* 始终保留并显示滚动条，避免 Windows 11 自动隐藏滚动条导致「看不出可滚动」 */
+  overflow-y: scroll;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(150, 185, 255, 0.7) rgba(255, 255, 255, 0.06);
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+/* 卡片/说明不参与压缩，保证内容超出时由 .content 产生滚动而不是被裁切 */
+.content > * {
+  flex: 0 0 auto;
 }
 
 .content::-webkit-scrollbar,
@@ -286,7 +306,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 10px 16px;
   padding: 11px 0;
 }
 
@@ -295,6 +316,7 @@ body {
 }
 
 .settingText {
+  flex: 1 1 200px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -313,9 +335,12 @@ body {
 }
 
 .settingControl {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -412,7 +437,7 @@ body {
   padding: 10px 12px;
   border: 1px solid var(--ld-color-border);
   border-radius: var(--ld-radius-md);
-  background: rgba(0, 0, 0, 0.28);
+  background: var(--ld-color-surface);
   color: var(--ld-color-text-secondary);
   font-size: var(--ld-text-xs);
   line-height: 1.55;
@@ -628,6 +653,172 @@ body {
   padding: 4px 10px;
   font-size: var(--ld-text-xs);
   color: var(--ld-color-text-muted);
+}
+
+/* ---- 外观控件 ---- */
+
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--ld-color-border-strong);
+  border-radius: var(--ld-radius-pill);
+  background: var(--ld-color-surface);
+}
+
+.segment {
+  padding: 4px 12px;
+  border: none;
+  border-radius: var(--ld-radius-pill);
+  background: transparent;
+  color: var(--ld-color-text-secondary);
+  font: inherit;
+  font-size: var(--ld-text-sm);
+  cursor: pointer;
+  transition:
+    background var(--ld-motion-fast) ease,
+    color var(--ld-motion-fast) ease;
+}
+
+.segment:hover:not(:disabled) {
+  color: var(--ld-color-text);
+}
+
+.segment:focus-visible {
+  outline: 2px solid var(--ld-color-accent);
+  outline-offset: 1px;
+}
+
+.segmentActive {
+  background: var(--ld-color-accent-soft);
+  color: var(--ld-color-text);
+}
+
+.segment:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.sliderWrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 180px;
+  min-width: 160px;
+  max-width: 300px;
+}
+
+.slider {
+  flex: 1;
+  min-width: 140px;
+  accent-color: var(--ld-color-accent);
+  cursor: pointer;
+}
+
+.slider:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.sliderValue {
+  flex: 0 0 auto;
+  min-width: 46px;
+  text-align: right;
+  font-size: var(--ld-text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ld-color-text-secondary);
+}
+
+.textInput {
+  width: 200px;
+  max-width: 100%;
+  padding: 5px 9px;
+  border: 1px solid var(--ld-color-border-strong);
+  border-radius: var(--ld-radius-sm);
+  background: var(--ld-color-surface);
+  color: var(--ld-color-text);
+  font: inherit;
+  font-size: var(--ld-text-sm);
+}
+
+.textInput::placeholder {
+  color: var(--ld-color-text-muted);
+}
+
+.textInput:focus-visible {
+  outline: 2px solid var(--ld-color-accent);
+  outline-offset: 1px;
+}
+
+.textInput:disabled {
+  opacity: 0.5;
+}
+
+.swatches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
+  cursor: pointer;
+  transition:
+    transform var(--ld-motion-fast) ease,
+    border-color var(--ld-motion-fast) ease;
+}
+
+.swatch:hover:not(:disabled) {
+  transform: scale(1.12);
+}
+
+.swatch:focus-visible {
+  outline: 2px solid var(--ld-color-accent);
+  outline-offset: 2px;
+}
+
+.swatchActive {
+  border-color: var(--ld-color-text);
+}
+
+.swatch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.colorInput {
+  width: 28px;
+  height: 24px;
+  padding: 0 1px;
+  border: 1px solid var(--ld-color-border-strong);
+  border-radius: var(--ld-radius-sm);
+  background: transparent;
+  cursor: pointer;
+}
+
+.colorInput:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.select {
+  padding: 5px 10px;
+  border: 1px solid var(--ld-color-border-strong);
+  border-radius: var(--ld-radius-sm);
+  background: var(--ld-color-surface);
+  color: var(--ld-color-text);
+  font: inherit;
+  font-size: var(--ld-text-sm);
+  cursor: pointer;
+}
+
+.select:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* ---- 关于页 ---- */

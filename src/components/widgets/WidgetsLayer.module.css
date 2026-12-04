@@ -6,7 +6,7 @@
    限定在 data-overlay 窗口内，避免控制台等普通窗口继承后无法滚动 */
 html[data-overlay],
 html[data-overlay] body,
-html[data-overlay] #root {
+html[data-overlay] :global(#root) {
   margin: 0;
   height: 100%;
   overflow: hidden;

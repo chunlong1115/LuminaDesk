@@ -13,6 +13,7 @@ import {
   groupList,
   groupUpdate,
   onEvent,
+  openControl,
   widgetsUpsert,
   type ContainerItem,
   type GroupEntry,
@@ -21,8 +22,12 @@ import {
 import { diagTick, shouldEnableDiag } from "../../lib/diag";
 import { setHitLock } from "../../lib/hitLock";
 import { defaultWidgetSize, placeWidgetAt, WIDGET_TITLES } from "../../lib/widgetLayout";
+import { displayFileName, gridCellSize } from "../../lib/appearance";
+import { DESKTOP_CONTEXTMENU_EVENT } from "../../lib/hitRegions";
+import { placeMenu } from "../../lib/menuPlacement";
 import { tidyPlan } from "../../lib/tidy";
 import { newWidgetId } from "../control/widgetPanel";
+import { useAppearance } from "../../stores/appearance";
 import { useDock } from "../../stores/dock";
 import { useGroupRename } from "../../stores/renameGroup";
 import {
@@ -55,6 +60,102 @@ interface MenuState {
   path: string | null; // null = 空白区菜单（新建分组）
 }
 
+/** 自绘桌面菜单宽度（与 CSS min-width 对齐，用于边缘定位） */
+const MENU_W = 232;
+
+type MenuIconName =
+  | "open"
+  | "reveal"
+  | "dock"
+  | "box"
+  | "widget"
+  | "grid"
+  | "sort"
+  | "refresh"
+  | "settings";
+
+/** 菜单行图标：统一 16px 线性图标，颜色跟随强调色 */
+function MenuIcon({ name }: { name: MenuIconName }) {
+  const common = {
+    width: 16,
+    height: 16,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.7,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true,
+  };
+  switch (name) {
+    case "open":
+      return (
+        <svg {...common}>
+          <path d="M14 4h6v6M20 4l-9 9" />
+          <path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" />
+        </svg>
+      );
+    case "reveal":
+      return (
+        <svg {...common}>
+          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v3" />
+          <circle cx="16" cy="16" r="3" />
+          <path d="m18.5 18.5 2 2" />
+        </svg>
+      );
+    case "dock":
+      return (
+        <svg {...common}>
+          <rect x="3" y="14" width="18" height="6" rx="3" />
+          <path d="M7 17h.01M12 17h.01M17 17h.01" />
+        </svg>
+      );
+    case "box":
+      return (
+        <svg {...common}>
+          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+          <path d="M12 11v5M9.5 13.5h5" />
+        </svg>
+      );
+    case "widget":
+      return (
+        <svg {...common}>
+          <rect x="4" y="4" width="7" height="7" rx="1.5" />
+          <rect x="13" y="4" width="7" height="7" rx="1.5" />
+          <rect x="4" y="13" width="7" height="7" rx="1.5" />
+          <rect x="13" y="13" width="7" height="7" rx="1.5" />
+        </svg>
+      );
+    case "grid":
+      return (
+        <svg {...common}>
+          <rect x="4" y="4" width="16" height="16" rx="2" />
+          <path d="M4 10h16M4 15h16M10 4v16M15 4v16" />
+        </svg>
+      );
+    case "sort":
+      return (
+        <svg {...common}>
+          <path d="M7 5v14M4 16l3 3 3-3M17 19V5M14 8l3-3 3 3" />
+        </svg>
+      );
+    case "settings":
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.6V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.6 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z" />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...common}>
+          <path d="M20 11a8 8 0 1 0-2.3 5.7" />
+          <path d="M20 5v6h-6" />
+        </svg>
+      );
+  }
+}
+
 /**
  * 桌面图标层（只在浮层窗口渲染）：
  * 只读虚拟列表 + 拖拽摆放 + 虚拟分组。
@@ -65,6 +166,12 @@ interface MenuState {
 export function ContainerPage({ surface = "container" }: { surface?: "container" | "overlay" }) {
   const active = surface === "overlay";
   const dockEnabled = useDock((s) => s.enabled);
+  // 外观设置：网格尺寸限制图标/文字不重叠；隐藏扩展名只影响展示名
+  const gridW = useAppearance((s) => s.settings?.grid_width ?? 104);
+  const gridH = useAppearance((s) => s.settings?.grid_height ?? 96);
+  const fontSize = useAppearance((s) => s.settings?.font_size ?? 12);
+  const hideExtension = useAppearance((s) => s.settings?.hide_extension ?? false);
+  const cell = useMemo(() => gridCellSize(gridW, gridH, fontSize), [gridW, gridH, fontSize]);
 
   const [items, setItems] = useState<ContainerItem[]>([]);
   const [positions, setPositions] = useState<Map<string, Pos>>(new Map());
@@ -76,6 +183,7 @@ export function ContainerPage({ surface = "container" }: { surface?: "container"
   const [takeover, setTakeover] = useState(false);
   const [vw, setVw] = useState(() => window.innerWidth);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const menuElRef = useRef<HTMLDivElement>(null);
   const [groupSubmenu, setGroupSubmenu] = useState(false);
   /** 空白处右键 → 「新建小组件」二级菜单是否展开 */
   const [widgetSubmenu, setWidgetSubmenu] = useState(false);
@@ -109,9 +217,11 @@ export function ContainerPage({ surface = "container" }: { surface?: "container"
   const params = useMemo<DragParams>(
     () => ({
       ...DRAG,
-      cols: Math.max(2, Math.floor((vw - DRAG.originX * 2) / DRAG.cellW)),
+      cellW: cell.w,
+      cellH: cell.h,
+      cols: Math.max(2, Math.floor((vw - DRAG.originX * 2) / cell.w)),
     }),
-    [vw],
+    [vw, cell.w, cell.h],
   );
 
   // 初始加载 + fs-changed 刷新（300ms 去抖由 Rust 侧完成）
@@ -253,6 +363,51 @@ export function ContainerPage({ surface = "container" }: { surface?: "container"
     setGroupSubmenu(false);
     setWidgetSubmenu(false);
   }, []);
+
+  // 浮层内被 WebView 接住的右键（弹层遮罩等）→ 兜底打开桌面菜单
+  useEffect(() => {
+    const onRequest = (e: Event) => {
+      const detail = (e as CustomEvent<{ x: number; y: number }>).detail;
+      if (!detail) return;
+      setMenu({ x: detail.x, y: detail.y, path: null });
+      setGroupSubmenu(false);
+      setWidgetSubmenu(false);
+    };
+    window.addEventListener(DESKTOP_CONTEXTMENU_EVENT, onRequest);
+    return () => window.removeEventListener(DESKTOP_CONTEXTMENU_EVENT, onRequest);
+  }, []);
+
+  // 菜单键盘操作：Esc 关闭，↑/↓ 在菜单项间移动；失焦自动关闭
+  useEffect(() => {
+    if (!menu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        clearMenu();
+        return;
+      }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      const root = menuElRef.current;
+      if (!root) return;
+      const nodes = Array.from(
+        root.querySelectorAll<HTMLButtonElement>("button[data-menu-item]:not(:disabled)"),
+      );
+      if (nodes.length === 0) return;
+      e.preventDefault();
+      const idx = nodes.indexOf(document.activeElement as HTMLButtonElement);
+      const next =
+        e.key === "ArrowDown"
+          ? (idx + 1) % nodes.length
+          : (idx - 1 + nodes.length) % nodes.length;
+      nodes[next]?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("blur", clearMenu);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", clearMenu);
+    };
+  }, [menu, clearMenu]);
 
   // 每帧拖动只读这些最新值（避免闭包过期）
   latestSelected.current = selected;
@@ -609,6 +764,21 @@ export function ContainerPage({ surface = "container" }: { surface?: "container"
   // 壁纸层窗口完全不参与交互（系统 SHELLDLL_DefView 会吞掉点击），只保留诊断滴答
   if (!active) return null;
 
+  // 菜单边缘定位：靠近屏幕底部向上展开，靠近右缘时子菜单向左飞出
+  const menuPlaced = menu
+    ? placeMenu(
+        menu.x,
+        menu.y,
+        window.innerWidth,
+        window.innerHeight,
+        MENU_W,
+        menu.path ? 180 : 292,
+      )
+    : null;
+  const flyoutLeft = menuPlaced
+    ? menuPlaced.left + MENU_W + 210 > window.innerWidth
+    : false;
+
   return (
     <div
       ref={pageRef}
@@ -630,6 +800,7 @@ export function ContainerPage({ surface = "container" }: { surface?: "container"
         const isDragged = draggingPath === item.path;
         const pos = posOf(item);
         const isSel = selected.has(item.path);
+        const label = displayFileName(item.name, item.is_dir, hideExtension);
         return (
           <div
             key={item.path}
@@ -642,18 +813,18 @@ export function ContainerPage({ surface = "container" }: { surface?: "container"
             onPointerDown={(e) => onPointerDown(e, item)}
             onContextMenu={(e) => onContextMenu(e, item)}
             onDoubleClick={() => onDoubleClick(item)}
-            title={item.name}
+            title={label}
           >
             <div className={styles.iconWrap}>
               {icons.get(item.path) ? (
                 <img className={styles.icon} src={`data:image/png;base64,${icons.get(item.path)}`} alt="" draggable={false} />
               ) : (
                 <div className={styles.iconPlaceholder}>
-                  {iconErrors.has(item.path) ? "!" : item.name.slice(0, 1)}
+                  {iconErrors.has(item.path) ? "!" : label.slice(0, 1)}
                 </div>
               )}
             </div>
-            <div className={styles.label}>{item.name}</div>
+            <div className={styles.label}>{label}</div>
           </div>
         );
       })}
@@ -670,7 +841,7 @@ export function ContainerPage({ surface = "container" }: { surface?: "container"
       {/* 框选矩形常驻，显示/几何由 rAF 直写，避免每帧重渲染图标列表 */}
       <div ref={bandElRef} className={styles.band} style={{ display: "none" }} />
 
-      {menu && (
+      {menu && menuPlaced && (
         <>
           {/* 浮层窗口只在命中区内收鼠标，菜单展开时用全屏遮罩承接外部点击 */}
           <div
@@ -683,94 +854,198 @@ export function ContainerPage({ surface = "container" }: { surface?: "container"
             }}
           />
           <div
-            className={styles.menu}
+            ref={menuElRef}
+            className={`${styles.menu} ${menuPlaced.above ? styles.menuAbove : ""}`}
             data-hit-region=""
-            style={{ left: menu.x, top: menu.y }}
+            style={{ left: menuPlaced.left, top: menuPlaced.top }}
             onPointerDown={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.preventDefault()}
+            role="menu"
+            aria-label={menu.path ? "图标操作" : "桌面操作"}
           >
-          {menu.path && (
+          {menu.path ? (
             <>
-              <button className={styles.menuItem} onClick={() => { void containerOpenItem(menu.path!); clearMenu(); }}>
-                打开
-              </button>
-              <button className={styles.menuItem} onClick={() => { void containerRevealItem(menu.path!); clearMenu(); }}>
-                在资源管理器中定位
+              <button
+                data-menu-item
+                className={styles.menuItem}
+                role="menuitem"
+                onClick={() => { void containerOpenItem(menu.path!); clearMenu(); }}
+              >
+                <MenuIcon name="open" />
+                <span className={styles.menuLabel}>打开</span>
               </button>
               <button
+                data-menu-item
                 className={styles.menuItem}
+                role="menuitem"
+                onClick={() => { void containerRevealItem(menu.path!); clearMenu(); }}
+              >
+                <MenuIcon name="reveal" />
+                <span className={styles.menuLabel}>在资源管理器中定位</span>
+              </button>
+              <button
+                data-menu-item
+                className={styles.menuItem}
+                role="menuitem"
                 onClick={() => {
                   useDock.getState().add(menu.path!);
                   clearMenu();
                 }}
               >
-                添加到 Dock
+                <MenuIcon name="dock" />
+                <span className={styles.menuLabel}>添加到 Dock</span>
               </button>
-              <button
-                className={styles.menuItem}
-                onClick={() => setGroupSubmenu((v) => !v)}
-              >
-                移入收纳箱 ▸
-              </button>
-              {groupSubmenu && (
-                <div className={styles.submenu}>
-                  {groups.map((g) => (
+              <div className={styles.menuSep} role="separator" />
+              <div className={styles.subWrap} onMouseEnter={() => setGroupSubmenu(true)}>
+                <button
+                  data-menu-item
+                  className={styles.menuItem}
+                  role="menuitem"
+                  aria-haspopup="menu"
+                  aria-expanded={groupSubmenu}
+                  onClick={() => setGroupSubmenu((v) => !v)}
+                >
+                  <MenuIcon name="box" />
+                  <span className={styles.menuLabel}>移入收纳箱</span>
+                  <span className={styles.chevron}>›</span>
+                </button>
+                {groupSubmenu && (
+                  <div
+                    className={`${styles.flyout} ${flyoutLeft ? styles.flyoutLeft : ""}`}
+                    data-hit-region=""
+                    role="menu"
+                  >
+                    {groups.map((g) => (
+                      <button
+                        key={g.id}
+                        data-menu-item
+                        className={styles.menuItem}
+                        role="menuitem"
+                        onClick={() => void doGroupAdd(g.id, menu.path!)}
+                      >
+                        <MenuIcon name="box" />
+                        <span className={styles.menuLabel}>
+                          {g.id === DESKTOP_GROUP_ID ? "桌面（移出）" : g.name}
+                        </span>
+                      </button>
+                    ))}
+                    <div className={styles.menuSep} role="separator" />
                     <button
-                      key={g.id}
+                      data-menu-item
                       className={styles.menuItem}
-                      onClick={() => void doGroupAdd(g.id, menu.path!)}
+                      role="menuitem"
+                      onClick={() => void doGroupCreate()}
                     >
-                      {g.name}
+                      <MenuIcon name="box" />
+                      <span className={styles.menuLabel}>新建收纳箱…</span>
                     </button>
-                  ))}
-                  <button className={styles.menuItem} onClick={() => void doGroupCreate()}>
-                    ＋ 新建收纳箱…
-                  </button>
-                </div>
-              )}
+                  </div>
+                )}
+              </div>
             </>
-          )}
-          {!menu.path && (
+          ) : (
             <>
-              <button className={styles.menuItem} onClick={doAutoArrange}>
-                自动排列图标
-              </button>
-              <button className={styles.menuItem} onClick={() => void doTidy()}>
-                按类型整理
-              </button>
-              <button className={styles.menuItem} onClick={() => void doGroupCreate()}>
-                新建收纳箱…
-              </button>
               <button
+                data-menu-item
                 className={styles.menuItem}
-                onClick={() => setWidgetSubmenu((v) => !v)}
+                role="menuitem"
+                onClick={() => void doGroupCreate()}
               >
-                新建小组件 ▸
+                <MenuIcon name="box" />
+                <span className={styles.menuLabel}>新建收纳箱…</span>
               </button>
-              {widgetSubmenu && (
-                <div className={styles.submenu}>
-                  {(Object.keys(WIDGET_TITLES) as WidgetKind[]).map((k) => (
-                    <button
-                      key={k}
-                      className={styles.menuItem}
-                      onClick={() => void doAddWidget(k)}
-                    >
-                      {WIDGET_TITLES[k]}
-                    </button>
-                  ))}
-                </div>
-              )}
+              <div className={styles.subWrap} onMouseEnter={() => setWidgetSubmenu(true)}>
+                <button
+                  data-menu-item
+                  className={styles.menuItem}
+                  role="menuitem"
+                  aria-haspopup="menu"
+                  aria-expanded={widgetSubmenu}
+                  onClick={() => setWidgetSubmenu((v) => !v)}
+                >
+                  <MenuIcon name="widget" />
+                  <span className={styles.menuLabel}>新建小组件</span>
+                  <span className={styles.chevron}>›</span>
+                </button>
+                {widgetSubmenu && (
+                  <div
+                    className={`${styles.flyout} ${flyoutLeft ? styles.flyoutLeft : ""}`}
+                    data-hit-region=""
+                    role="menu"
+                  >
+                    {(Object.keys(WIDGET_TITLES) as WidgetKind[]).map((k) => (
+                      <button
+                        key={k}
+                        data-menu-item
+                        className={styles.menuItem}
+                        role="menuitem"
+                        onClick={() => void doAddWidget(k)}
+                      >
+                        <MenuIcon name="widget" />
+                        <span className={styles.menuLabel}>{WIDGET_TITLES[k]}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className={styles.menuSep} role="separator" />
               <button
+                data-menu-item
                 className={styles.menuItem}
+                role="menuitem"
+                onClick={doAutoArrange}
+              >
+                <MenuIcon name="grid" />
+                <span className={styles.menuLabel}>自动排列图标</span>
+              </button>
+              <button
+                data-menu-item
+                className={styles.menuItem}
+                role="menuitem"
+                onClick={() => void doTidy()}
+              >
+                <MenuIcon name="sort" />
+                <span className={styles.menuLabel}>按类型整理</span>
+              </button>
+              <div className={styles.menuSep} role="separator" />
+              <button
+                data-menu-item
+                className={styles.menuItem}
+                role="menuitem"
                 onClick={() => {
                   useDock.getState().setEnabled(!dockEnabled);
                   clearMenu();
                 }}
               >
-                {dockEnabled ? "隐藏 Dock 栏" : "显示 Dock 栏"}
+                <MenuIcon name="dock" />
+                <span className={styles.menuLabel}>
+                  {dockEnabled ? "隐藏 Dock 栏" : "显示 Dock 栏"}
+                </span>
+                <span className={styles.menuHint}>{dockEnabled ? "已显示" : "已隐藏"}</span>
               </button>
-              <button className={styles.menuItem} onClick={() => { void refresh(); clearMenu(); }}>
-                刷新
+              <button
+                data-menu-item
+                className={styles.menuItem}
+                role="menuitem"
+                onClick={() => { void refresh(); clearMenu(); }}
+              >
+                <MenuIcon name="refresh" />
+                <span className={styles.menuLabel}>刷新</span>
               </button>
+              <div className={styles.menuSep} role="separator" />
+              <button
+                data-menu-item
+                className={styles.menuItem}
+                role="menuitem"
+                onClick={() => {
+                  void openControl().catch(() => undefined);
+                  clearMenu();
+                }}
+              >
+                <MenuIcon name="settings" />
+                <span className={styles.menuLabel}>打开控制台</span>
+              </button>
+              <div className={styles.menuFooter}>Shift + 右键使用系统菜单</div>
             </>
           )}
           </div>

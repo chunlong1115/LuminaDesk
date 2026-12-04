@@ -1,10 +1,12 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import "./styles/tokens.css";
+import { DESKTOP_CONTEXTMENU_EVENT } from "./lib/hitRegions";
 import { isOverlayRole } from "./lib/windowRole";
 import { ControlPage } from "./windows/control/ControlPage";
 import { ContainerPage } from "./windows/container/ContainerPage";
 import { WidgetsPage } from "./windows/widgets/WidgetsPage";
+import { useAppearance } from "./stores/appearance";
 
 /**
  * 角色分发：所有窗口共用同一入口，按 URL 参数加载各自页面
@@ -19,7 +21,23 @@ const role = new URLSearchParams(window.location.search).get("role") ?? "control
  */
 if (isOverlayRole(role)) {
   document.documentElement.dataset.overlay = "";
+  // 屏蔽 WebView2 默认右键菜单；组件未处理的区域转交自绘桌面菜单
+  window.addEventListener("contextmenu", (e) => {
+    const handled = e.defaultPrevented;
+    e.preventDefault();
+    if (handled) return;
+    const target = e.target as Element | null;
+    if (target?.closest("[data-widget-id]")) return;
+    window.dispatchEvent(
+      new CustomEvent(DESKTOP_CONTEXTMENU_EVENT, {
+        detail: { x: e.clientX, y: e.clientY },
+      }),
+    );
+  });
 }
+
+// 所有窗口共用同一套外观令牌（主题、强调色、图标透明度/字号/网格）
+useAppearance.getState().hydrate();
 
 function route(): React.ReactElement {
   switch (role) {

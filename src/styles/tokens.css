@@ -48,6 +48,13 @@
   --ld-motion-fast: 120ms;
   --ld-motion-base: 180ms;
   --ld-motion-slow: 240ms;
+
+  /* 外观设置默认值（stores/appearance.ts 水合后覆盖为持久化值） */
+  --ld-icon-opacity: 1;
+  --ld-label-opacity: 1;
+  --ld-label-size: 12px;
+  --ld-grid-w: 104px;
+  --ld-grid-h: 96px;
 }
 
 /* 浅色主题令牌先占位；批次 3 接入主题切换后启用 */

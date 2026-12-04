@@ -1,5 +1,6 @@
 //! 桌面右键替换 + 双击空白快速隐藏（可选功能，共用同一 WH_MOUSE_LL 钩子）：
 //! - 右键：拦截桌面区域（Progman/WorkerW/SHELLDLL_DefView），转发前端显示自定义菜单
+//! - Shift + 右键：放行给系统，弹出 Windows 原生桌面菜单（自绘菜单的「更多选项」兜底）
 //! - 左键双击：桌面空白处双击 → 发事件，前端隐藏/显示全部桌面内容（Fences Quick-hide）
 //!
 //! 设计约束：
@@ -14,7 +15,7 @@ use std::time::Instant;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentProcessId;
-use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, GetKeyState, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetAncestor, GetClassNameW, GetMessageW, GetParent, GetSystemMetrics,
     GetWindow, GetWindowRect, GetWindowThreadProcessId, SendMessageTimeoutW, SetWindowsHookExW,
@@ -224,30 +225,35 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
                     x: data.pt.x,
                     y: data.pt.y,
                 };
-                // 先穿透自身全屏窗口，找到真正的目标窗口
-                let raw = WindowFromPoint(pt);
-                let target = resolve_real_target(raw);
-                if is_desktop_click(target) {
-                    // 转成容器窗口局部坐标（事件只发坐标，前端自行画菜单）
-                    if let Ok(app) = HOOK_APP.try_lock() {
-                        if let Some(app) = app.as_ref() {
-                            if let Some(hwnd) = super::desktop_layer::container_hwnd(app) {
-                                let mut wr = windows::Win32::Foundation::RECT::default();
-                                if GetWindowRect(hwnd, &mut wr).is_ok() {
-                                    use tauri::Emitter;
-                                    let _ = app.emit(
-                                        DESKTOP_MENU_CLICK,
-                                        serde_json::json!({
-                                            "x": pt.x - wr.left,
-                                            "y": pt.y - wr.top,
-                                        }),
-                                    );
+                // Shift + 右键：不拦截，让 Windows 原生桌面菜单照常弹出，
+                // 作为自绘菜单的「更多选项」兜底。
+                let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
+                if !shift {
+                    // 先穿透自身全屏窗口，找到真正的目标窗口
+                    let raw = WindowFromPoint(pt);
+                    let target = resolve_real_target(raw);
+                    if is_desktop_click(target) {
+                        // 转成容器窗口局部坐标（事件只发坐标，前端自行画菜单）
+                        if let Ok(app) = HOOK_APP.try_lock() {
+                            if let Some(app) = app.as_ref() {
+                                if let Some(hwnd) = super::desktop_layer::container_hwnd(app) {
+                                    let mut wr = windows::Win32::Foundation::RECT::default();
+                                    if GetWindowRect(hwnd, &mut wr).is_ok() {
+                                        use tauri::Emitter;
+                                        let _ = app.emit(
+                                            DESKTOP_MENU_CLICK,
+                                            serde_json::json!({
+                                                "x": pt.x - wr.left,
+                                                "y": pt.y - wr.top,
+                                            }),
+                                        );
+                                    }
                                 }
                             }
                         }
+                        // 吞掉本次右键：系统默认桌面菜单不再弹出
+                        return LRESULT(1);
                     }
-                    // 吞掉本次右键：系统默认桌面菜单不再弹出
-                    return LRESULT(1);
                 }
             }
 

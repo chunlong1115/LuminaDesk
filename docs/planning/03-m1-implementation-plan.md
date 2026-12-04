@@ -2,7 +2,7 @@
 
 > **许可证合规提示**：本仓库为 MIT。DeskZero 为 GPL-3.0。本计划中的所有模块都必须 clean-room 自研，禁止复制参考项目的源码、样式、资源与文案。详见 [02-specifications.md](./02-specifications.md) 第 4 节。
 
-> 状态：执行中。批次 0 预研、批次 1（Schema 迁移）、批次 2（设计令牌与控制台骨架）、批次 3（显示器抽象）、批次 4（基础毛玻璃）已完成；自测分别见 [批次 1 报告](../spike/2026-12-04-batch1-schema-migration.md)、[批次 2 报告](../spike/2026-12-04-batch2-control-shell.md)、[批次 3 报告](../spike/2026-12-04-batch3-display-abstraction.md)、[批次 4 报告](../spike/2026-12-04-batch4-glass.md)。范围与优先级已冻结，变更需先修订 [01-milestones.md](./01-milestones.md)。
+> 状态：执行中。批次 0 预研、批次 1（Schema 迁移）、批次 2（设计令牌与控制台骨架）、批次 3（显示器抽象）、批次 4（基础毛玻璃）、批次 5（主题外观）已完成；自测分别见 [批次 1 报告](../spike/2026-12-04-batch1-schema-migration.md)、[批次 2 报告](../spike/2026-12-04-batch2-control-shell.md)、[批次 3 报告](../spike/2026-12-04-batch3-display-abstraction.md)、[批次 4 报告](../spike/2026-12-04-batch4-glass.md)、[批次 5 报告](../spike/2026-12-04-batch5-appearance.md)。范围与优先级已冻结，变更需先修订 [01-milestones.md](./01-milestones.md)。
 
 ---
 

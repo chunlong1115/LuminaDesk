@@ -1,11 +1,13 @@
 ﻿import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type ContainerItem, type GroupEntry } from "../../lib/ipc";
+import { displayFileName } from "../../lib/appearance";
 import { sanitizeGroupName, GROUP_NAME_MAX } from "../../lib/groupName";
 import { resolveIconDrop, type IconDragState, type IconDropTarget } from "../../lib/iconDrag";
 import { setHitLock } from "../../lib/hitLock";
 import { gridDropIndex } from "../../lib/iconOrder";
 import { snapMove } from "../../lib/snap";
 import { setActiveIfWidgets } from "../../lib/windowRole";
+import { useAppearance } from "../../stores/appearance";
 import { DESKTOP_GROUP_ID, useGroups } from "../../stores/groups";
 import { useGroupRename } from "../../stores/renameGroup";
 import { GlassSurface } from "../glass/GlassSurface";
@@ -117,6 +119,7 @@ export function IconBox({
   const openItem = useGroups((s) => s.openItem);
   const groups = useGroups((s) => s.groups);
   const icons = useGroups((s) => s.icons);
+  const hideExtension = useAppearance((s) => s.settings?.hide_extension ?? false);
 
   const dragRef = useRef<DragState | null>(null);
   const latestRef = useRef<Frame | null>(null);
@@ -655,7 +658,9 @@ export function IconBox({
         {ordered.length === 0 ? (
           <div className={styles.empty}>拖动图标到此分组</div>
         ) : (
-          ordered.map((it, i) => (
+          ordered.map((it, i) => {
+            const label = displayFileName(it.name, it.is_dir, hideExtension);
+            return (
             <div
               key={it.path}
               data-icon-item={it.path}
@@ -666,7 +671,7 @@ export function IconBox({
                   ? ` ${styles.dropAfter}`
                   : ""
               }`}
-              title={`${it.name}（双击打开，拖动可排序/移组）`}
+              title={`${label}（双击打开，拖动可排序/移组）`}
               onPointerDown={(e) => onItemPointerDown(e, it)}
               onPointerMove={onItemPointerMove}
               onPointerUp={onItemPointerUp}
@@ -688,9 +693,10 @@ export function IconBox({
               ) : (
                 <span className={styles.iconPlaceholder} />
               )}
-              <span className={styles.name}>{it.name}</span>
+              <span className={styles.name}>{label}</span>
             </div>
-          ))
+            );
+          })
         )}
       </div>
 

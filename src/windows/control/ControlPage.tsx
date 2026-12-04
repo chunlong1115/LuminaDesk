@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
@@ -9,6 +9,7 @@ import {
   desktopIconsSet,
   desktopMenuSet,
   EVENTS,
+  glassRefresh,
   groupCreate,
   groupList,
   groupRemove,
@@ -31,6 +32,12 @@ import {
 } from "../../lib/ipc";
 import { useSettings } from "../../stores/settings";
 import { useDock } from "../../stores/dock";
+import {
+  ACCENT_PRESETS,
+  clampOpacity,
+  fontLooksAvailable,
+  type ThemeMode,
+} from "../../lib/appearance";
 import { defaultWidgetSize } from "../../lib/widgetLayout";
 import { newWidgetId, nextWidgetPos, parsePos, WIDGET_KIND_LABELS } from "./widgetPanel";
 import styles from "./ControlPage.module.css";
@@ -49,6 +56,27 @@ const NAV_ITEMS: { id: ControlTab; label: string; desc: string; icon: IconName }
 ];
 
 type IconName = "sliders" | "palette" | "archive" | "info";
+
+const THEME_OPTIONS: { value: ThemeMode; label: string }[] = [
+  { value: "light", label: "浅色" },
+  { value: "dark", label: "深色" },
+  { value: "system", label: "跟随系统" },
+];
+
+const GLASS_TIER_OPTIONS = [
+  { value: "auto", label: "自动（推荐）" },
+  { value: "high", label: "高清" },
+  { value: "balanced", label: "均衡" },
+  { value: "performance", label: "性能优先" },
+];
+
+const FONT_OPTIONS = [
+  { value: "", label: "系统默认" },
+  { value: "Microsoft YaHei UI", label: "微软雅黑" },
+  { value: "Source Han Sans SC", label: "思源黑体" },
+  { value: "LXGW WenKai", label: "霞鹜文楷" },
+  { value: "DengXian", label: "等线" },
+];
 
 function NavIcon({ name }: { name: IconName }) {
   const common = {
@@ -316,6 +344,66 @@ function SettingRow({
   );
 }
 
+/** 滑杆：拖动时只更新本地草稿，松手/回车/失焦才落盘，避免每格一次写盘 */
+function SliderRow({
+  label,
+  desc,
+  value,
+  min,
+  max,
+  step = 1,
+  unit,
+  disabled,
+  onCommit,
+}: {
+  label: string;
+  desc?: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  unit?: string;
+  disabled?: boolean;
+  onCommit: (v: number) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+
+  const commit = () => {
+    if (disabled) return;
+    if (draft !== value) onCommit(draft);
+  };
+
+  return (
+    <SettingRow
+      label={label}
+      desc={desc}
+      control={
+        <div className={styles.sliderWrap}>
+          <input
+            className={styles.slider}
+            type="range"
+            min={min}
+            max={max}
+            step={step}
+            value={draft}
+            disabled={disabled}
+            onChange={(e) => setDraft(Number(e.target.value))}
+            onPointerUp={commit}
+            onKeyUp={commit}
+            onBlur={commit}
+            aria-label={label}
+          />
+          <span className={styles.sliderValue}>
+            {draft}
+            {unit ?? ""}
+          </span>
+        </div>
+      }
+    />
+  );
+}
+
 function PlaceholderPage({
   title,
   hint,
@@ -347,6 +435,7 @@ function PlaceholderPage({
 /** 主控制窗口（设置、容器/组件管理、文件整理；关闭即销毁） */
 export function ControlPage() {
   const [tab, setTab] = useState<ControlTab>("general");
+  const contentRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState("检测中…");
   const [busy, setBusy] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -366,6 +455,22 @@ export function ControlPage() {
   const setDockAutoHide = useDock((s) => s.setAutoHide);
 
   const readOnly = config?.read_only ?? false;
+
+  /** 字体缺失提示：仅当用户填了自定义字体且浏览器实际回退到系统栈时显示 */
+  const fontMissing = useMemo(() => {
+    const family = settings?.font_family ?? "";
+    if (!family) return false;
+    try {
+      const ctx = document.createElement("canvas").getContext("2d");
+      if (!ctx) return false;
+      return !fontLooksAvailable(family, (cssFont) => {
+        ctx.font = cssFont;
+        return ctx.measureText("mmmmmmmmmmlli0O").width;
+      });
+    } catch {
+      return false;
+    }
+  }, [settings?.font_family]);
 
   useEffect(() => {
     void settingsGet()
@@ -525,6 +630,11 @@ export function ControlPage() {
     void refresh();
   }, [refresh]);
 
+  // 切换页签回到顶部，避免停在上一个页面滚动后的位置
+  useEffect(() => {
+    contentRef.current?.scrollTo({ top: 0 });
+  }, [tab]);
+
   const toggleLayer = async (enable: boolean) => {
     setBusy(true);
     try {
@@ -541,6 +651,20 @@ export function ControlPage() {
       setStatus(String(e));
     } finally {
       setBusy(false);
+    }
+  };
+
+  /** 外观类设置：乐观更新 + 落盘失败回滚（只读模式直接忽略） */
+  const saveSetting = async (patch: Partial<AppSettings>, label: string) => {
+    if (!settings || readOnly) return;
+    const prev = settings;
+    setSettings({ ...prev, ...patch });
+    try {
+      setSettings(await settingsPatch(patch));
+      setStatus(`${label}已保存`);
+    } catch (e) {
+      setSettings(prev);
+      setStatus(`${label}保存失败: ${e}`);
     }
   };
 
@@ -703,6 +827,264 @@ export function ControlPage() {
     </>
   );
 
+  const renderAppearance = () => {
+    if (!settings) {
+      return <p className={styles.pageNote}>正在读取外观设置…</p>;
+    }
+    const s = settings;
+    const themeMode: ThemeMode =
+      s.theme_mode === "light" || s.theme_mode === "system" ? s.theme_mode : "dark";
+    const accent = s.accent_color.toLowerCase();
+
+    return (
+      <>
+        <Card title="主题" hint="保存后立即生效">
+          <SettingRow
+            label="主题模式"
+            desc="跟随系统时，Windows 主题变化会即时同步"
+            control={
+              <div className={styles.segmented} role="group" aria-label="主题模式">
+                {THEME_OPTIONS.map((o) => (
+                  <button
+                    key={o.value}
+                    type="button"
+                    className={`${styles.segment} ${
+                      themeMode === o.value ? styles.segmentActive : ""
+                    }`}
+                    aria-pressed={themeMode === o.value}
+                    disabled={readOnly}
+                    onClick={() => void saveSetting({ theme_mode: o.value }, "主题模式")}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            }
+          />
+          <SettingRow
+            label="主题色"
+            desc="开关、焦点环、桌面选中态与拖拽提示共用"
+            control={
+              <div className={styles.swatches}>
+                {ACCENT_PRESETS.map((p) => (
+                  <button
+                    key={p.value}
+                    type="button"
+                    className={`${styles.swatch} ${
+                      accent === p.value ? styles.swatchActive : ""
+                    }`}
+                    style={{ background: p.value }}
+                    title={p.name}
+                    aria-label={p.name}
+                    aria-pressed={accent === p.value}
+                    disabled={readOnly}
+                    onClick={() =>
+                      void saveSetting({ accent_color: p.value }, "强调色")
+                    }
+                  />
+                ))}
+                <input
+                  className={styles.colorInput}
+                  type="color"
+                  value={/^#[0-9a-f]{6}$/i.test(s.accent_color) ? s.accent_color : "#4cc2ff"}
+                  disabled={readOnly}
+                  aria-label="自定义强调色"
+                  onChange={(e) =>
+                    void saveSetting({ accent_color: e.target.value }, "强调色")
+                  }
+                />
+              </div>
+            }
+          />
+          <SettingRow
+            label="图标背景"
+            desc="桌面图标被选中时的背景明暗"
+            control={
+              <div className={styles.segmented} role="group" aria-label="图标背景">
+                {[
+                  { value: "dark", label: "深色" },
+                  { value: "light", label: "浅色" },
+                ].map((o) => (
+                  <button
+                    key={o.value}
+                    type="button"
+                    className={`${styles.segment} ${
+                      s.selected_icon_background === o.value ? styles.segmentActive : ""
+                    }`}
+                    aria-pressed={s.selected_icon_background === o.value}
+                    disabled={readOnly}
+                    onClick={() =>
+                      void saveSetting({ selected_icon_background: o.value }, "选中图标底色")
+                    }
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            }
+          />
+        </Card>
+
+        <Card title="桌面图标" hint="不透明度、文字与发光">
+          <SliderRow
+            label="全局图标透明度"
+            desc="桌面自由图标与收纳箱内图标"
+            value={Math.round(clampOpacity(s.icon_opacity) * 100)}
+            min={0}
+            max={100}
+            unit="%"
+            disabled={readOnly}
+            onCommit={(v) => void saveSetting({ icon_opacity: v / 100 }, "图标不透明度")}
+          />
+          <SliderRow
+            label="文字不透明度"
+            desc="图标名称的透明度"
+            value={Math.round(clampOpacity(s.label_opacity) * 100)}
+            min={0}
+            max={100}
+            unit="%"
+            disabled={readOnly}
+            onCommit={(v) => void saveSetting({ label_opacity: v / 100 }, "文字不透明度")}
+          />
+          <SliderRow
+            label="全局字体大小"
+            desc="图标名称字号（10–32 px）"
+            value={s.font_size}
+            min={10}
+            max={32}
+            unit="px"
+            disabled={readOnly}
+            onCommit={(v) => void saveSetting({ font_size: v }, "文字字号")}
+          />
+          <Toggle
+            checked={s.icon_glow}
+            onChange={(v) => void saveSetting({ icon_glow: v }, "图标发光")}
+            label="图标发光"
+            desc="用强调色给图标加一层柔和外发光"
+            disabled={readOnly}
+          />
+          <Toggle
+            checked={s.hide_extension}
+            onChange={(v) => void saveSetting({ hide_extension: v }, "隐藏扩展名")}
+            label="隐藏文件扩展名"
+            desc="快捷方式始终隐藏 .lnk / .url；开启后普通文件也隐藏扩展名"
+            disabled={readOnly}
+          />
+        </Card>
+
+        <Card title="字体与网格" hint="桌面排版">
+          <SettingRow
+            label="全局字体"
+            desc={
+              fontMissing
+                ? `未检测到「${s.font_family}」，已回退系统字体`
+                : "应用于桌面图标、收纳箱与控制台"
+            }
+            control={
+              <select
+                className={styles.select}
+                value={s.font_family}
+                disabled={readOnly}
+                onChange={(e) =>
+                  void saveSetting({ font_family: e.target.value }, "全局字体")
+                }
+              >
+                {(FONT_OPTIONS.some((o) => o.value === s.font_family)
+                  ? FONT_OPTIONS
+                  : [{ value: s.font_family, label: `自定义：${s.font_family}` }, ...FONT_OPTIONS]
+                ).map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            }
+          />
+          <SliderRow
+            label="网格宽度"
+            desc="桌面自由网格单元格宽度（40–160 px）"
+            value={s.grid_width}
+            min={40}
+            max={160}
+            unit="px"
+            disabled={readOnly}
+            onCommit={(v) => void saveSetting({ grid_width: v }, "网格宽度")}
+          />
+          <SliderRow
+            label="网格高度"
+            desc="调小时会自动保证图标与文字不重叠"
+            value={s.grid_height}
+            min={40}
+            max={160}
+            unit="px"
+            disabled={readOnly}
+            onCommit={(v) => void saveSetting({ grid_height: v }, "网格高度")}
+          />
+          <p className={styles.hint}>
+            网格偏小或字号偏大时，实际单元格会自动放大到不重叠的下限；收纳箱内的图标网格同步缩放。
+          </p>
+        </Card>
+
+        <Card title="毛玻璃" hint="默认关闭，可随时回退">
+          <Toggle
+            checked={s.glass_enabled}
+            onChange={(v) => void saveSetting({ glass_enabled: v }, "毛玻璃")}
+            label="全局毛玻璃"
+            desc="共享壁纸纹理 + GPU 模糊；关闭后保持纯色面板"
+            disabled={readOnly}
+          />
+          <SettingRow
+            label="画质档位"
+            desc={
+              s.glass_enabled
+                ? "自动档会按面板与屏幕选择模糊半径"
+                : "先启用毛玻璃，再选择档位"
+            }
+            control={
+              <select
+                className={styles.select}
+                value={s.glass_tier}
+                disabled={readOnly || !s.glass_enabled}
+                onChange={(e) =>
+                  void saveSetting({ glass_tier: e.target.value }, "画质档位")
+                }
+              >
+                {GLASS_TIER_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            }
+          />
+          <Toggle
+            checked={s.selected_glass}
+            onChange={(v) => void saveSetting({ selected_glass: v }, "选中玻璃背景")}
+            label="选中图标使用玻璃背景"
+            desc="在选中底色上叠加半透明玻璃质感"
+            disabled={readOnly}
+          />
+          <div className={styles.row}>
+            <button
+              className={styles.btnGhost}
+              disabled={readOnly || !s.glass_enabled}
+              onClick={() =>
+                void glassRefresh()
+                  .then(() => setStatus("壁纸纹理已重新采样"))
+                  .catch((e) => setStatus(`重新采样失败: ${e}`))
+              }
+            >
+              重新采样壁纸
+            </button>
+          </div>
+          <p className={styles.hint}>
+            壁纸变化会自动刷新纹理；采样失败或拖动中自动降级为半透明纯色，不会出现黑块。
+          </p>
+        </Card>
+      </>
+    );
+  };
+
   const renderAbout = () => (
     <>
       <Card title="LuminaDesk" hint={`v${appVersion}`}>
@@ -816,22 +1198,9 @@ export function ControlPage() {
           </div>
         )}
 
-        <div className={styles.content}>
+        <div className={styles.content} ref={contentRef}>
           {tab === "general" && renderGeneral()}
-          {tab === "appearance" && (
-            <PlaceholderPage
-              title="外观个性化"
-              hint="批次 3 / 批次 4 接入"
-              items={[
-                { label: "主题模式", desc: "浅色 / 深色 / 跟随系统" },
-                { label: "强调色", desc: "统一开关、焦点环与选中态" },
-                { label: "图标与字体不透明度", desc: "桌面图标与文字透明度" },
-                { label: "全局毛玻璃", desc: "壁纸采样、区域裁剪与画质档位" },
-                { label: "全局字体与字号", desc: "字体族、图标文字大小" },
-                { label: "桌面网格", desc: "图标水平/垂直间距" },
-              ]}
-            />
-          )}
+          {tab === "appearance" && renderAppearance()}
           {tab === "backup" && (
             <PlaceholderPage
               title="备份管理"

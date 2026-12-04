@@ -15,7 +15,7 @@ import {
 describe("defaultWidgetSize", () => {
   it("与 Rust 默认尺寸一致", () => {
     expect(defaultWidgetSize("clock")).toEqual({ w: 200, h: 96 });
-    expect(defaultWidgetSize("date")).toEqual({ w: 220, h: 96 });
+    expect(defaultWidgetSize("date")).toEqual({ w: 300, h: 360 });
     expect(defaultWidgetSize("cpuMem")).toEqual({ w: 240, h: 160 });
     expect(defaultWidgetSize("notes")).toEqual({ w: 300, h: 240 });
     expect(defaultWidgetSize("todo")).toEqual({ w: 280, h: 360 });

@@ -15,6 +15,7 @@ src-tauri/gen/schemas/
 .idea/
 .claude/
 .trae/
+.trae-html-share-packages/
 .screenshots/
 Thumbs.db
 .DS_Store

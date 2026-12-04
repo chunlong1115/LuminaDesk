@@ -229,6 +229,11 @@ export async function settingsPatch(
   return invoke("settings_patch", { patch });
 }
 
+/** 打开控制台（已存在则聚焦） */
+export async function openControl(): Promise<void> {
+  return invoke("open_control");
+}
+
 /** 配置迁移/只读状态 */
 export async function configStatus(): Promise<ConfigStatus> {
   return invoke("config_status");

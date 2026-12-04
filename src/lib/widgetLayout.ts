@@ -32,7 +32,7 @@ export function defaultWidgetSize(kind: WidgetKind): { w: number; h: number } {
     case "clock":
       return { w: 200, h: 96 };
     case "date":
-      return { w: 220, h: 96 };
+      return { w: 300, h: 360 };
     case "cpuMem":
       return { w: 240, h: 160 };
     case "notes":

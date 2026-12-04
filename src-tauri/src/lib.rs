@@ -181,6 +181,12 @@ fn settings_patch(
     Ok(s)
 }
 
+/// 从桌面右键菜单打开控制台（已存在则聚焦）
+#[tauri::command]
+fn open_control(app: AppHandle) -> Result<(), String> {
+    create_control_window(&app).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn config_status() -> persistence::ConfigStatus {
     persistence::config_status()
@@ -381,6 +387,7 @@ pub fn run() {
             quick_hide_get,
             settings_get,
             settings_patch,
+            open_control,
             config_status,
             glass_get,
             glass_refresh,
