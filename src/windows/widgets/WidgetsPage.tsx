@@ -21,6 +21,7 @@ import {
 } from "../../lib/hitRegions";
 import { widgetOuterSize } from "../../lib/widgetLayout";
 import { useDesktopHidden } from "../../stores/desktopHidden";
+import { useGlass } from "../../stores/glass";
 import { useGroups } from "../../stores/groups";
 import { useNotes } from "../../stores/notes";
 import { useWidgets } from "../../stores/widgets";
@@ -41,6 +42,11 @@ function logClamp(id: string, from: { x: number; y: number }, to: { x: number; y
  * WM_NCHITTEST 据此透传非组件区点击（桌面图标）、组件区正常接收。
  */
 export function WidgetsPage() {
+  // 毛玻璃共享纹理：读取设置 + 订阅 settings/glass 事件（幂等）
+  useEffect(() => {
+    useGlass.getState().hydrate();
+  }, []);
+
   useEffect(() => {
     let lastRegions: HitRegion[] | null = null;
     let timer: number | undefined;

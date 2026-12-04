@@ -68,6 +68,8 @@
   width: 100%;
   height: 100%;
   padding: 0 12px;
+  position: relative;
+  z-index: 1;
 }
 
 .capsuleIcon {
@@ -133,6 +135,8 @@
   /* 顶部留 22px 给悬停操作，不与内容重叠 */
   padding: 22px 14px 12px;
   overflow: hidden;
+  position: relative;
+  z-index: 1;
 }
 
 .contentCenter {

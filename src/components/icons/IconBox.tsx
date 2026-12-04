@@ -8,6 +8,7 @@ import { snapMove } from "../../lib/snap";
 import { setActiveIfWidgets } from "../../lib/windowRole";
 import { DESKTOP_GROUP_ID, useGroups } from "../../stores/groups";
 import { useGroupRename } from "../../stores/renameGroup";
+import { GlassSurface } from "../glass/GlassSurface";
 import styles from "./IconBox.module.css";
 
 const DRAG_THRESHOLD = 3;
@@ -523,6 +524,7 @@ export function IconBox({
   };
 
   const ordered = items;
+  const boxHeight = rolled ? HEADER_H : group.h;
 
   useLayoutEffect(() => {
     const previous = flipRectsRef.current;
@@ -558,7 +560,7 @@ export function IconBox({
         left: group.x,
         top: group.y,
         width: group.w,
-        height: rolled ? HEADER_H : group.h,
+        height: boxHeight,
       }}
       data-hit-region=""
       data-group-id={group.id}
@@ -567,6 +569,7 @@ export function IconBox({
         onBoxMenu(group, e.clientX, e.clientY);
       }}
     >
+      <GlassSurface x={group.x} y={group.y} w={group.w} h={boxHeight} />
       <div
         className={styles.header}
         title={rolled ? "双击标题栏展开" : "双击标题栏卷起"}

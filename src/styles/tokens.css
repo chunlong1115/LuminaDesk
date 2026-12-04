@@ -1,0 +1,80 @@
+/* 设计令牌：控制台与后续浮层共用。颜色/间距/圆角只从这里取值。 */
+:root {
+  color-scheme: dark;
+
+  --ld-font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+
+  --ld-color-bg: #0b0f17;
+  --ld-color-bg-elevated: #111827;
+  --ld-color-surface: rgba(255, 255, 255, 0.055);
+  --ld-color-surface-hover: rgba(255, 255, 255, 0.09);
+  --ld-color-surface-active: rgba(91, 124, 255, 0.16);
+  --ld-color-border: rgba(255, 255, 255, 0.09);
+  --ld-color-border-strong: rgba(255, 255, 255, 0.16);
+  --ld-color-text: #e9eefb;
+  --ld-color-text-secondary: rgba(233, 238, 251, 0.62);
+  --ld-color-text-muted: rgba(233, 238, 251, 0.42);
+  --ld-color-accent: #5b7cff;
+  --ld-color-accent-strong: #4169f0;
+  --ld-color-accent-soft: rgba(91, 124, 255, 0.16);
+  --ld-color-cyan: #38bdf8;
+  --ld-color-danger: #ff6b6b;
+  --ld-color-warning: #f5b84d;
+  --ld-color-success: #3ddc97;
+
+  --ld-radius-sm: 8px;
+  --ld-radius-md: 10px;
+  --ld-radius-lg: 12px;
+  --ld-radius-xl: 18px;
+  --ld-radius-pill: 999px;
+
+  --ld-space-1: 4px;
+  --ld-space-2: 8px;
+  --ld-space-3: 12px;
+  --ld-space-4: 16px;
+  --ld-space-5: 24px;
+  --ld-space-6: 32px;
+
+  --ld-text-xs: 11px;
+  --ld-text-sm: 12px;
+  --ld-text-md: 13px;
+  --ld-text-lg: 16px;
+  --ld-text-xl: 20px;
+
+  --ld-shadow-card: 0 12px 28px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --ld-shadow-menu: 0 18px 48px rgba(0, 0, 0, 0.45);
+
+  --ld-motion-fast: 120ms;
+  --ld-motion-base: 180ms;
+  --ld-motion-slow: 240ms;
+}
+
+/* 浅色主题令牌先占位；批次 3 接入主题切换后启用 */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --ld-color-bg: #f3f6fc;
+  --ld-color-bg-elevated: #ffffff;
+  --ld-color-surface: rgba(255, 255, 255, 0.72);
+  --ld-color-surface-hover: rgba(15, 23, 42, 0.06);
+  --ld-color-surface-active: rgba(59, 92, 240, 0.12);
+  --ld-color-border: rgba(15, 23, 42, 0.09);
+  --ld-color-border-strong: rgba(15, 23, 42, 0.16);
+  --ld-color-text: #101828;
+  --ld-color-text-secondary: rgba(16, 24, 40, 0.66);
+  --ld-color-text-muted: rgba(16, 24, 40, 0.45);
+  --ld-color-accent: #3b5cf0;
+  --ld-color-accent-strong: #2f4bd8;
+  --ld-color-accent-soft: rgba(59, 92, 240, 0.12);
+  --ld-shadow-card: 0 10px 24px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ld-motion-fast: 0ms;
+    --ld-motion-base: 0ms;
+    --ld-motion-slow: 0ms;
+  }
+}

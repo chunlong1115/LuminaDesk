@@ -10,6 +10,7 @@ import {
   clampWidgetSize,
 } from "../../lib/widgetLayout";
 import { useWidgets } from "../../stores/widgets";
+import { GlassSurface } from "../glass/GlassSurface";
 import styles from "./WidgetBox.module.css";
 
 const DRAG_THRESHOLD = 3;
@@ -231,6 +232,7 @@ export function WidgetBox({
         toggleCollapsed();
       }}
     >
+      <GlassSurface x={shown.x} y={shown.y} w={outerW} h={outerH} />
       {config.collapsed ? (
         <div className={styles.capsule}>
           <span className={styles.capsuleIcon}>
