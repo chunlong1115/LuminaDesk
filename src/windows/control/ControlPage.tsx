@@ -29,6 +29,7 @@ import {
   type GroupEntry,
   type WidgetConfig,
   type WidgetKind,
+  type WidgetStyle,
 } from "../../lib/ipc";
 import { useSettings } from "../../stores/settings";
 import { useDock } from "../../stores/dock";
@@ -38,6 +39,7 @@ import {
   fontLooksAvailable,
   type ThemeMode,
 } from "../../lib/appearance";
+import { hasWidgetStyle } from "../../lib/widgetStyle";
 import { defaultWidgetSize } from "../../lib/widgetLayout";
 import { newWidgetId, nextWidgetPos, parsePos, WIDGET_KIND_LABELS } from "./widgetPanel";
 import styles from "./ControlPage.module.css";
@@ -46,16 +48,17 @@ import styles from "./ControlPage.module.css";
 const DESKTOP_GROUP_ID = "desktop";
 const REPO_URL = "https://github.com/chunlong1115/LuminaDesk";
 
-type ControlTab = "general" | "appearance" | "backup" | "about";
+type ControlTab = "general" | "widgets" | "appearance" | "backup" | "about";
 
 const NAV_ITEMS: { id: ControlTab; label: string; desc: string; icon: IconName }[] = [
-  { id: "general", label: "通用设置", desc: "桌面层、启动、组件与收纳", icon: "sliders" },
+  { id: "general", label: "通用设置", desc: "桌面层、启动与收纳", icon: "sliders" },
+  { id: "widgets", label: "桌面组件", desc: "卡片外观、位置与显示", icon: "grid" },
   { id: "appearance", label: "外观个性化", desc: "主题、透明度、毛玻璃与字体", icon: "palette" },
   { id: "backup", label: "备份管理", desc: "快照、恢复与配置迁移", icon: "archive" },
   { id: "about", label: "关于", desc: "版本、许可与配置状态", icon: "info" },
 ];
 
-type IconName = "sliders" | "palette" | "archive" | "info";
+type IconName = "sliders" | "grid" | "palette" | "archive" | "info";
 
 const THEME_OPTIONS: { value: ThemeMode; label: string }[] = [
   { value: "light", label: "浅色" },
@@ -99,6 +102,15 @@ function NavIcon({ name }: { name: IconName }) {
           <circle cx="9" cy="17" r="2" />
         </svg>
       );
+    case "grid":
+      return (
+        <svg {...common}>
+          <rect x="4" y="4" width="6.5" height="6.5" rx="1.4" />
+          <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.4" />
+          <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.4" />
+          <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.4" />
+        </svg>
+      );
     case "palette":
       return (
         <svg {...common}>
@@ -125,90 +137,309 @@ function NavIcon({ name }: { name: IconName }) {
   }
 }
 
-/** 组件行：类型 + X/Y 调位（失焦/回车提交，非法输入回退原值）+ 删除 */
-function WidgetRow({
-  w,
-  onUpsert,
-  onRemove,
+/** 颜色行：拖动取色时只更新本地草稿，失焦/回车才落盘，避免连续写盘 */
+function ColorRow({
+  label,
+  desc,
+  value,
+  fallback,
   disabled,
+  onCommit,
+  onReset,
 }: {
-  w: WidgetConfig;
-  onUpsert: (config: WidgetConfig) => void;
-  onRemove: (id: string) => void;
+  label: string;
+  desc?: string;
+  /** 已覆盖的颜色；undefined 表示跟随全局 */
+  value?: string;
+  fallback: string;
   disabled?: boolean;
+  onCommit: (color: string) => void;
+  onReset: () => void;
 }) {
-  const [x, setX] = useState(String(w.x));
-  const [y, setY] = useState(String(w.y));
-  const [name, setName] = useState(w.name ?? "");
+  const [draft, setDraft] = useState(value ?? fallback);
+  useEffect(() => setDraft(value ?? fallback), [value, fallback]);
 
-  const commitPos = (nx: string, ny: string) => {
+  const commit = () => {
     if (disabled) return;
-    const px = parsePos(nx, w.x);
-    const py = parsePos(ny, w.y);
-    if (px === w.x && py === w.y) return;
-    onUpsert({ ...w, x: px, y: py });
+    if (draft !== (value ?? fallback)) onCommit(draft);
   };
 
-  const commitName = (v: string) => {
+  return (
+    <SettingRow
+      label={label}
+      desc={desc}
+      control={
+        <div className={styles.colorControl}>
+          <input
+            type="color"
+            className={styles.colorInput}
+            value={draft}
+            disabled={disabled}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyUp={(e) => {
+              if (e.key === "Enter") commit();
+            }}
+            aria-label={label}
+          />
+          <button
+            className={styles.btnGhost}
+            disabled={disabled || !value}
+            onClick={onReset}
+          >
+            跟随全局
+          </button>
+        </div>
+      }
+    />
+  );
+}
+
+/** 单张卡片详情：名称、位置/尺寸、锁定、删除与单卡外观覆盖 */
+function WidgetDetail({
+  w,
+  disabled,
+  globalAccent,
+  onUpsert,
+  onRemove,
+}: {
+  w: WidgetConfig;
+  disabled?: boolean;
+  globalAccent: string;
+  onUpsert: (config: WidgetConfig) => void;
+  onRemove: (id: string) => void;
+}) {
+  const [name, setName] = useState(w.name ?? "");
+  const [x, setX] = useState(String(w.x));
+  const [y, setY] = useState(String(w.y));
+  const [width, setWidth] = useState(String(w.w));
+  const [height, setHeight] = useState(String(w.h));
+
+  // 切换卡片或落盘后返回值变化时，同步本地草稿
+  useEffect(() => {
+    setName(w.name ?? "");
+    setX(String(w.x));
+    setY(String(w.y));
+    setWidth(String(w.w));
+    setHeight(String(w.h));
+  }, [w.id, w.name, w.x, w.y, w.w, w.h]);
+
+  const style = w.style ?? {};
+
+  /** 写入单个外观字段；undefined 表示删除覆盖、回到跟随全局 */
+  const setStyleField = <K extends keyof WidgetStyle>(
+    key: K,
+    value: WidgetStyle[K] | undefined,
+  ) => {
     if (disabled) return;
-    const trimmed = v.trim();
+    const next: WidgetStyle = { ...style };
+    if (value === undefined) delete next[key];
+    else next[key] = value as WidgetStyle[K];
+    onUpsert({ ...w, style: next });
+  };
+
+  const commitName = () => {
+    if (disabled) return;
+    const trimmed = name.trim();
     if ((trimmed || undefined) === w.name) return;
     onUpsert({ ...w, name: trimmed || undefined });
   };
 
+  const commitFrame = () => {
+    if (disabled) return;
+    const nx = parsePos(x, w.x);
+    const ny = parsePos(y, w.y);
+    const nw = Math.max(160, parsePos(width, w.w));
+    const nh = Math.max(96, parsePos(height, w.h));
+    if (nx === w.x && ny === w.y && nw === w.w && nh === w.h) return;
+    onUpsert({ ...w, x: nx, y: ny, w: nw, h: nh });
+  };
+
   return (
-    <div className={styles.widgetRow}>
-      <input
-        className={styles.widgetName}
-        placeholder={WIDGET_KIND_LABELS[w.kind]}
-        value={name}
-        disabled={disabled}
-        onChange={(e) => setName(e.target.value)}
-        onBlur={() => commitName(name)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            (e.target as HTMLInputElement).blur();
-          }
-        }}
-      />
-      <label className={styles.widgetField}>
-        X
+    <div className={styles.widgetDetail}>
+      <div className={styles.widgetDetailHead}>
         <input
-          value={x}
+          className={styles.widgetName}
+          placeholder={WIDGET_KIND_LABELS[w.kind]}
+          value={name}
           disabled={disabled}
-          onChange={(e) => setX(e.target.value)}
-          onBlur={() => commitPos(x, y)}
+          onChange={(e) => setName(e.target.value)}
+          onBlur={commitName}
           onKeyDown={(e) => {
-            if (e.key === "Enter") commitPos(x, y);
+            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
           }}
         />
-      </label>
-      <label className={styles.widgetField}>
-        Y
-        <input
-          value={y}
+        <button
+          className={styles.widgetRemove}
           disabled={disabled}
-          onChange={(e) => setY(e.target.value)}
-          onBlur={() => commitPos(x, y)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") commitPos(x, y);
-          }}
-        />
-      </label>
-      <button
-        className={styles.widgetRemove}
-        disabled={disabled}
-        onClick={() => onUpsert({ ...w, locked: !w.locked })}
-      >
-        {w.locked ? "解锁" : "锁定"}
-      </button>
-      <button
-        className={styles.widgetRemove}
-        disabled={disabled}
-        onClick={() => onRemove(w.id)}
-      >
-        删除
-      </button>
+          onClick={() => onUpsert({ ...w, locked: !w.locked })}
+        >
+          {w.locked ? "解锁" : "锁定"}
+        </button>
+        <button
+          className={styles.widgetRemove}
+          disabled={disabled}
+          onClick={() => onRemove(w.id)}
+        >
+          删除
+        </button>
+      </div>
+
+      {w.kind === "notes" ? (
+        <p className={styles.hint}>
+          便签是独立浮卡，位置与尺寸请直接在桌面拖动；外观暂跟随全局。
+        </p>
+      ) : (
+        <>
+          <div className={styles.widgetDetailGrid}>
+            <label className={styles.widgetField}>
+              X
+              <input
+                value={x}
+                disabled={disabled}
+                onChange={(e) => setX(e.target.value)}
+                onBlur={commitFrame}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") commitFrame();
+                }}
+              />
+            </label>
+            <label className={styles.widgetField}>
+              Y
+              <input
+                value={y}
+                disabled={disabled}
+                onChange={(e) => setY(e.target.value)}
+                onBlur={commitFrame}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") commitFrame();
+                }}
+              />
+            </label>
+            <label className={styles.widgetField}>
+              宽
+              <input
+                value={width}
+                disabled={disabled}
+                onChange={(e) => setWidth(e.target.value)}
+                onBlur={commitFrame}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") commitFrame();
+                }}
+              />
+            </label>
+            <label className={styles.widgetField}>
+              高
+              <input
+                value={height}
+                disabled={disabled}
+                onChange={(e) => setHeight(e.target.value)}
+                onBlur={commitFrame}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") commitFrame();
+                }}
+              />
+            </label>
+          </div>
+
+          <ColorRow
+            label="强调色"
+            desc="图标的强调色与悬停高亮，留空时跟随全局"
+            value={style.accent_color}
+            fallback={globalAccent}
+            disabled={disabled}
+            onCommit={(v) => setStyleField("accent_color", v)}
+            onReset={() => setStyleField("accent_color", undefined)}
+          />
+
+          <ColorRow
+            label="文字色"
+            desc="卡片主文字颜色，留空时跟随全局"
+            value={style.text_color}
+            fallback="#eef2f8"
+            disabled={disabled}
+            onCommit={(v) => setStyleField("text_color", v)}
+            onReset={() => setStyleField("text_color", undefined)}
+          />
+
+          <SettingRow
+            label="字体"
+            desc="仅影响该卡片，留空时跟随全局字体"
+            control={
+              <select
+                className={styles.select}
+                value={style.font_family ?? ""}
+                disabled={disabled}
+                onChange={(e) =>
+                  setStyleField("font_family", e.target.value || undefined)
+                }
+              >
+                <option value="">跟随全局</option>
+                {FONT_OPTIONS.filter((o) => o.value).map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            }
+          />
+
+          <SettingRow
+            label="材质"
+            desc="玻璃跟随壁纸；纯色为稳定深色底板；无底板只保留内容"
+            control={
+              <select
+                className={styles.select}
+                value={style.material ?? ""}
+                disabled={disabled}
+                onChange={(e) =>
+                  setStyleField(
+                    "material",
+                    (e.target.value || undefined) as WidgetStyle["material"],
+                  )
+                }
+              >
+                <option value="">跟随全局</option>
+                <option value="glass">玻璃</option>
+                <option value="solid">纯色</option>
+                <option value="none">无底板</option>
+              </select>
+            }
+          />
+
+          <SliderRow
+            label="圆角"
+            desc="0-32 像素"
+            value={style.radius ?? 18}
+            min={0}
+            max={32}
+            unit="px"
+            disabled={disabled}
+            onCommit={(v) => setStyleField("radius", v)}
+          />
+
+          <SliderRow
+            label="不透明度"
+            desc="100% 为完全不透明"
+            value={style.opacity ?? 100}
+            min={20}
+            max={100}
+            unit="%"
+            disabled={disabled}
+            onCommit={(v) => setStyleField("opacity", v)}
+          />
+
+          <div className={styles.row}>
+            <button
+              className={styles.btnGhost}
+              disabled={disabled || !hasWidgetStyle(style)}
+              onClick={() => onUpsert({ ...w, style: {} })}
+            >
+              恢复跟随全局
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -446,6 +677,7 @@ export function ControlPage() {
   const [autoStart, setAutoStart] = useState(false);
   const [widgets, setWidgets] = useState<WidgetConfig[]>([]);
   const [addKind, setAddKind] = useState<WidgetKind>("clock");
+  const [selectedWidgetId, setSelectedWidgetId] = useState<string | null>(null);
   const [groups, setGroups] = useState<GroupEntry[]>([]);
   const [takeover, setTakeover] = useState(false);
   const { desktopLayerEnabled, set } = useSettings();
@@ -509,6 +741,18 @@ export function ControlPage() {
   useEffect(() => {
     void widgetsList().then(setWidgets).catch(() => {});
   }, []);
+
+  // 选中项跟随列表变化：删除/重载后自动落到第一张卡
+  useEffect(() => {
+    const first = widgets[0];
+    if (!first) {
+      if (selectedWidgetId !== null) setSelectedWidgetId(null);
+      return;
+    }
+    if (!selectedWidgetId || !widgets.some((w) => w.id === selectedWidgetId)) {
+      setSelectedWidgetId(first.id);
+    }
+  }, [widgets, selectedWidgetId]);
 
   // 桌面图标分组：加载 + 订阅浮层/其它窗口的变更广播
   useEffect(() => {
@@ -739,39 +983,16 @@ export function ControlPage() {
         />
       </Card>
 
-      <Card title="小组件" hint={`${widgets.length} 个`}>
-        <div className={styles.widgetAddRow}>
-          <select
-            value={addKind}
-            disabled={readOnly}
-            onChange={(e) => setAddKind(e.target.value as WidgetKind)}
-          >
-            {(Object.entries(WIDGET_KIND_LABELS) as [WidgetKind, string][]).map(
-              ([k, label]) => (
-                <option key={k} value={k}>
-                  {label}
-                </option>
-              ),
-            )}
-          </select>
-          <button disabled={readOnly} onClick={() => void addWidget()}>
-            添加
+      <Card title="桌面组件" hint={`${widgets.length} 个`}>
+        <p className={styles.hint}>
+          卡片外观、位置、锁定与删除已集中到「桌面组件」页；桌面空白处右键 →
+          「新建小组件」可直接在指针位置创建。
+        </p>
+        <div className={styles.row}>
+          <button className={styles.btn} onClick={() => setTab("widgets")}>
+            管理桌面组件
           </button>
         </div>
-        <div className={styles.widgetList}>
-          {widgets.map((w) => (
-            <WidgetRow
-              key={w.id}
-              w={w}
-              disabled={readOnly}
-              onUpsert={(c) => void upsertWidget(c)}
-              onRemove={(id) => void removeWidget(id)}
-            />
-          ))}
-        </div>
-        <p className={styles.hint}>
-          桌面空白处右键 →「新建小组件」，可直接在指针位置创建。
-        </p>
       </Card>
 
       <Card title="桌面图标收纳" hint={`${groups.length} 个收纳箱`}>
@@ -826,6 +1047,83 @@ export function ControlPage() {
       </Card>
     </>
   );
+
+  const renderWidgets = () => {
+    const selected = widgets.find((w) => w.id === selectedWidgetId) ?? widgets[0];
+    const globalAccent = settings?.accent_color ?? "#4cc2ff";
+    return (
+      <>
+        <Card title="添加组件" hint="也可在桌面空白处右键新建">
+          <div className={styles.widgetAddRow}>
+            <select
+              value={addKind}
+              disabled={readOnly}
+              onChange={(e) => setAddKind(e.target.value as WidgetKind)}
+            >
+              {(Object.entries(WIDGET_KIND_LABELS) as [WidgetKind, string][]).map(
+                ([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ),
+              )}
+            </select>
+            <button className={styles.btn} disabled={readOnly} onClick={() => void addWidget()}>
+              添加
+            </button>
+          </div>
+          <p className={styles.hint}>
+            新建后会出现在桌面右上角附近，可直接拖动调整位置与大小。
+          </p>
+        </Card>
+
+        <div className={styles.widgetManager}>
+          <Card title="卡片列表" hint={`${widgets.length} 个`}>
+            {widgets.length === 0 ? (
+              <p className={styles.hint}>还没有组件，先在上方添加一张。</p>
+            ) : (
+              <div className={styles.widgetPickList}>
+                {widgets.map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    className={`${styles.widgetPick} ${
+                      selected?.id === w.id ? styles.widgetPickActive : ""
+                    }`}
+                    onClick={() => setSelectedWidgetId(w.id)}
+                  >
+                    <span>{w.name?.trim() || WIDGET_KIND_LABELS[w.kind]}</span>
+                    <em>
+                      {WIDGET_KIND_LABELS[w.kind]}
+                      {w.locked ? " · 已锁定" : ""}
+                    </em>
+                  </button>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card
+            title="卡片设置"
+            hint={selected ? WIDGET_KIND_LABELS[selected.kind] : "未选择"}
+          >
+            {selected ? (
+              <WidgetDetail
+                key={selected.id}
+                w={selected}
+                disabled={readOnly}
+                globalAccent={globalAccent}
+                onUpsert={(c) => void upsertWidget(c)}
+                onRemove={(id) => void removeWidget(id)}
+              />
+            ) : (
+              <p className={styles.hint}>从左侧选择一张卡片进行设置。</p>
+            )}
+          </Card>
+        </div>
+      </>
+    );
+  };
 
   const renderAppearance = () => {
     if (!settings) {
@@ -1200,6 +1498,7 @@ export function ControlPage() {
 
         <div className={styles.content} ref={contentRef}>
           {tab === "general" && renderGeneral()}
+          {tab === "widgets" && renderWidgets()}
           {tab === "appearance" && renderAppearance()}
           {tab === "backup" && (
             <PlaceholderPage
