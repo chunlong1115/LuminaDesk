@@ -2,9 +2,9 @@
 
 > **许可证合规提示（必读）**
 >
-> 本仓库使用 **MIT** 协议。对标参考项目 DeskZero 使用 **GPL-3.0**。
+> 本仓库使用 **MIT** 协议。对标参考项目 DeskZero 使用 **GPL-3.0**，冰蓝桌面使用 **PolyForm Noncommercial 1.0.0**，Lucent 使用 **MIT**。
 >
-> 本项目只参考 DeskZero 的公开产品行为、交互流程与信息架构，**严禁**复制、粘贴、改编其源代码、样式表、图片/图标/字体资源、文案、数据库结构或构建配置。所有功能必须 clean-room 自研实现，避免许可证污染。任何引入 GPL/LGPL/AGPL 依赖的改动都必须被拒绝。
+> 本项目只参考上述项目的公开产品行为、交互流程与信息架构，**严禁**复制、粘贴、改编其源代码、样式表、图片/图标/字体资源、文案、数据库结构或构建配置。所有功能必须 clean-room 自研实现，避免许可证污染。任何引入 GPL/LGPL/AGPL 依赖的改动都必须被拒绝；PolyForm Noncommercial 项目的代码与资源一律不得进入本仓库。
 >
 > 详细合规要求见 [02-specifications.md](./02-specifications.md) 第 4 节；每次代码审查都必须核对。
 
@@ -73,7 +73,8 @@ docs/planning/
 ├── README.md                     # 本文件：定位、决策、门槛、索引
 ├── 01-milestones.md              # 三里程碑分期、P0/P1/P2、验收、风险、性能指标
 ├── 02-specifications.md          # Schema 迁移、毛玻璃降级、UI 信息架构、许可证合规
-└── 03-m1-implementation-plan.md  # M1 批次顺序、依赖、自测、提交拆分
+├── 03-m1-implementation-plan.md  # M1 批次顺序、依赖、自测、提交拆分
+└── 04-reference-benchmark.md     # 冰蓝/Lucent 对标分析与 P0/P1/P2 迭代清单
 ```
 
 当内容继续增长时，建议按以下方式拆分（文件名固定，便于检索）：
