@@ -683,8 +683,13 @@ export function ControlPage() {
   const { desktopLayerEnabled, set } = useSettings();
   const dockEnabled = useDock((s) => s.enabled);
   const setDockEnabled = useDock((s) => s.setEnabled);
-  const dockAutoHide = useDock((s) => s.autoHide);
+  const dockAutoHide = useDock((s) => s.auto_hide);
   const setDockAutoHide = useDock((s) => s.setAutoHide);
+  const dockIconSize = useDock((s) => s.icon_size);
+  const setDockIconSize = useDock((s) => s.setIconSize);
+  const dockMagnification = useDock((s) => s.magnification);
+  const setDockMagnification = useDock((s) => s.setMagnification);
+  const dockHydrated = useDock((s) => s.hydrated);
 
   const readOnly = config?.read_only ?? false;
 
@@ -956,14 +961,42 @@ export function ControlPage() {
           onChange={setDockEnabled}
           label="玻璃 Dock 栏"
           desc="屏幕底部吸附放大，支持自动隐藏"
-          disabled={readOnly}
+          disabled={readOnly || !dockHydrated}
         />
         <Toggle
           checked={dockAutoHide}
           onChange={setDockAutoHide}
           label="Dock 自动隐藏"
           desc="靠近屏幕底部热区时呼出"
-          disabled={readOnly}
+          disabled={readOnly || !dockHydrated}
+        />
+        <SettingRow
+          label="Dock 图标尺寸"
+          desc="磁吸放大与拖动排序命中会随尺寸同步"
+          control={
+            <div className={styles.segmented}>
+              {[40, 44, 48].map((size) => (
+                <button
+                  key={size}
+                  type="button"
+                  className={`${styles.segment} ${
+                    dockIconSize === size ? styles.segmentActive : ""
+                  }`}
+                  disabled={readOnly || !dockHydrated}
+                  onClick={() => setDockIconSize(size)}
+                >
+                  {size}
+                </button>
+              ))}
+            </div>
+          }
+        />
+        <Toggle
+          checked={dockMagnification}
+          onChange={setDockMagnification}
+          label="Dock 悬停放大"
+          desc="关闭后图标不再磁吸放大，拖动排序仍可用"
+          disabled={readOnly || !dockHydrated}
         />
         <Toggle
           checked={autoStart}

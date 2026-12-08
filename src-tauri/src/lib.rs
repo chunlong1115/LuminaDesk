@@ -424,6 +424,8 @@ pub fn run() {
             commands::window_list,
             commands::window_thumbnail,
             commands::activate_window,
+            commands::dock_get,
+            commands::dock_save,
             commands::widgets_list,
             commands::widgets_upsert,
             commands::widgets_remove,

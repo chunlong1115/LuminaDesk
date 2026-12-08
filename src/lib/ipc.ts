@@ -41,6 +41,20 @@ export interface GroupEntry {
   display_id?: string;
 }
 
+/** Dock 配置（与 Rust commands::dock::DockStore 字段对齐） */
+export interface DockConfig {
+  schema_version?: number;
+  enabled: boolean;
+  items: string[];
+  /** 是否已用桌面图标播种过（只自动播种一次） */
+  initialized: boolean;
+  auto_hide: boolean;
+  /** 图标尺寸：40 / 44 / 48 */
+  icon_size: number;
+  /** 悬停磁吸放大 */
+  magnification: boolean;
+}
+
 export interface StatsSample {
   cpu_percent: number;
   mem_used_bytes: number;
@@ -511,6 +525,18 @@ export async function desktopIconsSet(hidden: boolean): Promise<boolean> {
   return invoke("desktop_icons_set", { hidden });
 }
 
+// ---- Dock ----
+
+/** 读取 Dock 配置；null 表示 dock.json 不存在或不可读（用于一次性旧数据迁移） */
+export async function dockGet(): Promise<DockConfig | null> {
+  return invoke("dock_get");
+}
+
+/** 全量保存 Dock 配置：Rust 校验归一、原子写入并广播 dock-changed */
+export async function dockSave(config: DockConfig): Promise<DockConfig> {
+  return invoke("dock_save", { config });
+}
+
 // ---- 事件 ----
 
 export const EVENTS = {
@@ -522,6 +548,7 @@ export const EVENTS = {
   groupsChanged: "lumina://groups-changed",
   desktopIconsChanged: "lumina://desktop-icons-changed",
   widgetsChanged: "lumina://widgets-changed",
+  dockChanged: "lumina://dock-changed",
   mediaChanged: "lumina://media-changed",
   settingsChanged: "lumina://settings-changed",
   glassChanged: "lumina://glass-changed",

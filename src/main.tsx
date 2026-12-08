@@ -7,6 +7,7 @@ import { ControlPage } from "./windows/control/ControlPage";
 import { ContainerPage } from "./windows/container/ContainerPage";
 import { WidgetsPage } from "./windows/widgets/WidgetsPage";
 import { useAppearance } from "./stores/appearance";
+import { useDock } from "./stores/dock";
 
 /**
  * 角色分发：所有窗口共用同一入口，按 URL 参数加载各自页面
@@ -38,6 +39,8 @@ if (isOverlayRole(role)) {
 
 // 所有窗口共用同一套外观令牌（主题、强调色、图标透明度/字号/网格）
 useAppearance.getState().hydrate();
+// Dock 配置由 Rust dock.json 水合；控制台与桌面浮层共用同一份镜像
+useDock.getState().hydrate();
 
 function route(): React.ReactElement {
   switch (role) {

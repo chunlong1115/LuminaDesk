@@ -1,8 +1,25 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// Dock 动作会异步落盘；单测里用可解析的 mock 替代真实 Tauri IPC
+vi.mock("../lib/ipc", () => ({
+  dockGet: vi.fn(async () => null),
+  dockSave: vi.fn(async (config: unknown) => config),
+  onEvent: vi.fn(async () => () => {}),
+  EVENTS: { dockChanged: "lumina://dock-changed" },
+}));
+
 import { useDock } from "./dock";
 
 function reset(items: string[]) {
-  useDock.setState({ items, initialized: true, enabled: true, autoHide: false });
+  useDock.setState({
+    items,
+    initialized: true,
+    enabled: true,
+    auto_hide: false,
+    icon_size: 44,
+    magnification: true,
+    hydrated: true,
+  });
 }
 
 describe("useDock.remapPath", () => {
@@ -72,5 +89,50 @@ describe("useDock.prunePath", () => {
     const before = useDock.getState().items;
     useDock.getState().prunePath("C:\\y");
     expect(useDock.getState().items).toBe(before);
+  });
+});
+
+describe("useDock 外观字段", () => {
+  beforeEach(() => reset([]));
+
+  it("图标尺寸归一到 40/44/48", () => {
+    useDock.getState().setIconSize(41);
+    expect(useDock.getState().icon_size).toBe(40);
+    useDock.getState().setIconSize(44);
+    expect(useDock.getState().icon_size).toBe(44);
+    useDock.getState().setIconSize(999);
+    expect(useDock.getState().icon_size).toBe(48);
+  });
+
+  it("切换放大开关", () => {
+    useDock.getState().setMagnification(false);
+    expect(useDock.getState().magnification).toBe(false);
+  });
+});
+
+describe("useDock.seedOnce 水合门控", () => {
+  it("远端水合完成前不播种", () => {
+    useDock.setState({
+      items: [],
+      initialized: false,
+      enabled: true,
+      hydrated: false,
+    });
+    useDock.getState().seedOnce(["C:\\a.lnk"]);
+    expect(useDock.getState().items).toEqual([]);
+    expect(useDock.getState().initialized).toBe(false);
+  });
+
+  it("水合完成后按上限播种一次", () => {
+    const paths = Array.from({ length: 20 }, (_, i) => `C:\\App${i}.lnk`);
+    useDock.setState({
+      items: [],
+      initialized: false,
+      enabled: true,
+      hydrated: true,
+    });
+    useDock.getState().seedOnce(paths);
+    expect(useDock.getState().items).toHaveLength(12);
+    expect(useDock.getState().initialized).toBe(true);
   });
 });

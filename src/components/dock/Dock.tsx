@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   containerOpenItem,
   fsExists,
+  groupAddItem,
   runningWindowApps,
   shortcutTargetName,
   type ContainerItem,
@@ -10,9 +11,10 @@ import {
 } from "../../lib/ipc";
 import { missingPaths } from "../../lib/pathRemap";
 import { dockMoveTarget } from "../../lib/dockReorder";
+import { dockActiveIndex, dockMagnify, dockSlotIndex } from "../../lib/dockMagnify";
 import { setHitLock } from "../../lib/hitLock";
 import { useDock } from "../../stores/dock";
-import { useGroups } from "../../stores/groups";
+import { DESKTOP_GROUP_ID, useGroups } from "../../stores/groups";
 import { placeMenu } from "../../lib/menuPlacement";
 import { FolderPreview } from "./FolderPreview";
 import { WindowPreview } from "./WindowPreview";
@@ -26,25 +28,8 @@ const PREVIEW_SHOW_DELAY_MS = 350;
 /** 离开图标/预览面板后多久关闭（留出移动到面板的时间） */
 const PREVIEW_HIDE_DELAY_MS = 220;
 
-/** 与 CSS 保持一致的图标几何（用于磁吸放大的连续计算） */
-const ICON = 44;
-const GAP = 6;
-const PAD = 12;
-/** 指针位移超过该值才视为拖动，避免点击被误判 */
+/** 与 CSS 保持一致的拖动阈值；图标几何由 dockMagnify 统一计算 */
 const DRAG_THRESHOLD = 3;
-
-/** 高斯衰减：距离指针越近，图标放得越大 */
-function magnify(pointerX: number | null, index: number) {
-  if (pointerX === null) return { scale: 1, dx: 0, lift: 0 };
-  const center = PAD + index * (ICON + GAP) + ICON / 2;
-  const d = pointerX - center;
-  const near = Math.exp(-(d * d) / (2 * 55 * 55));
-  const spread = Math.exp(-(d * d) / (2 * 80 * 80));
-  const scale = 1 + 0.55 * near;
-  // 相邻图标向两侧让位，形成磁吸扩散
-  const dx = Math.max(-18, Math.min(18, -d * 0.22 * spread));
-  return { scale, dx, lift: -(scale - 1) * 16 };
-}
 
 /**
  * 底部玻璃 Dock 栏：
@@ -56,7 +41,10 @@ export function Dock() {
   const enabled = useDock((s) => s.enabled);
   const pinned = useDock((s) => s.items);
   const initialized = useDock((s) => s.initialized);
-  const autoHide = useDock((s) => s.autoHide);
+  const autoHide = useDock((s) => s.auto_hide);
+  const iconSize = useDock((s) => s.icon_size);
+  const magnification = useDock((s) => s.magnification);
+  const dockHydrated = useDock((s) => s.hydrated);
   const seedOnce = useDock((s) => s.seedOnce);
   const removeItem = useDock((s) => s.remove);
   const prunePath = useDock((s) => s.prunePath);
@@ -66,6 +54,7 @@ export function Dock() {
 
   const items = useGroups((s) => s.items);
   const icons = useGroups((s) => s.icons);
+  const groups = useGroups((s) => s.groups);
   const ensureIcons = useGroups((s) => s.ensureIcons);
   const openItem = useGroups((s) => s.openItem);
   const revealItem = useGroups((s) => s.revealItem);
@@ -74,7 +63,12 @@ export function Dock() {
   const [revealed, setRevealed] = useState(false);
   const [hovering, setHovering] = useState(false);
   const [dragPath, setDragPath] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number; path: string } | null>(null);
+  const [menu, setMenu] = useState<{
+    x: number;
+    y: number;
+    path: string;
+    showGroups: boolean;
+  } | null>(null);
   /** 快捷方式 → 目标 exe 名 + AUMID（双轨匹配） */
   const [targets, setTargets] = useState<Record<string, ShortcutTarget>>({});
   /** 当前运行中应用列表（exe 名 + AUMID） */
@@ -110,11 +104,13 @@ export function Dock() {
   const previewShowRef = useRef<number | null>(null);
   const previewHideRef = useRef<number | null>(null);
 
-  // 首次展示：用桌面图标播种，避免 Dock 空着
+  // 首次展示：用桌面图标播种，避免 Dock 空着。
+  // 必须等待 Rust 配置水合完成，否则可能覆盖用户已有 Dock 列表。
   useEffect(() => {
+    if (!dockHydrated) return;
     if (!enabled || initialized || items.length === 0) return;
     seedOnce(items.slice(0, 12).map((i) => i.path));
-  }, [enabled, initialized, items, seedOnce]);
+  }, [dockHydrated, enabled, initialized, items, seedOnce]);
 
   useEffect(() => {
     if (enabled) ensureIcons();
@@ -322,32 +318,27 @@ export function Dock() {
   };
 
   /** 指针正下方（最近）的图标下标，用于单条名称气泡 */
-  const activeIndex =
-    pointerX === null
-      ? null
-      : Math.max(
-          0,
-          Math.min(
-            shown.length - 1,
-            Math.round((pointerX - PAD - ICON / 2) / (ICON + GAP)),
-          ),
-        );
+  const activeIndex = dockActiveIndex(pointerX, shown.length, iconSize);
 
   const reveal = useCallback(() => {
     setRevealed(true);
   }, []);
 
-  const onBarMove = useCallback((e: React.PointerEvent) => {
-    if (dragRef.current) return;
-    const rect = barRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    pendingXRef.current = e.clientX - rect.left;
-    if (frameRef.current !== null) return;
-    frameRef.current = requestAnimationFrame(() => {
-      frameRef.current = null;
-      setPointerX(pendingXRef.current);
-    });
-  }, []);
+  const onBarMove = useCallback(
+    (e: React.PointerEvent) => {
+      // 关闭放大时不需要跟踪指针，减少无意义重算
+      if (dragRef.current || !magnification) return;
+      const rect = barRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      pendingXRef.current = e.clientX - rect.left;
+      if (frameRef.current !== null) return;
+      frameRef.current = requestAnimationFrame(() => {
+        frameRef.current = null;
+        setPointerX(pendingXRef.current);
+      });
+    },
+    [magnification],
+  );
 
   /**
    * 松手时一次性落位：拖动期间不改 store，避免 DOM 重排打断指针捕获。
@@ -359,12 +350,11 @@ export function Dock() {
     const paths = useDock.getState().items;
     if (paths.length === 0) return;
     const rect = bar.getBoundingClientRect();
-    const hoverIndex = Math.max(
-      0,
-      Math.min(
-        paths.length - 1,
-        Math.floor((clientX - rect.left - PAD) / (ICON + GAP)),
-      ),
+    const hoverIndex = dockSlotIndex(
+      clientX,
+      rect.left,
+      paths.length,
+      iconSize,
     );
     const fromIndex = paths.indexOf(path);
     const target = dockMoveTarget(paths, fromIndex, hoverIndex);
@@ -409,6 +399,12 @@ export function Dock() {
           <div
             ref={barRef}
             className={styles.bar}
+            style={
+              {
+                "--dock-icon": `${iconSize}px`,
+                "--dock-glyph": `${Math.round(iconSize * 0.77)}px`,
+              } as CSSProperties
+            }
             onPointerMove={onBarMove}
             onPointerLeave={() => setPointerX(null)}
           >
@@ -416,7 +412,12 @@ export function Dock() {
               <div className={styles.empty}>把桌面快捷方式加入 Dock</div>
             ) : (
               shown.map((it, i) => {
-                const { scale, dx, lift } = magnify(pointerX, i);
+                const { scale, dx, lift } = dockMagnify(
+                  pointerX,
+                  i,
+                  iconSize,
+                  magnification,
+                );
                 const target = targets[it.path];
                 // 双轨匹配：exe 名 或 AUMID 任一命中即算运行中
                 const isRunning = target
@@ -500,7 +501,12 @@ export function Dock() {
                     onContextMenu={(e) => {
                       e.preventDefault();
                       closeWinPreview();
-                      setMenu({ x: e.clientX, y: e.clientY, path: it.path });
+                      setMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        path: it.path,
+                        showGroups: false,
+                      });
                     }}
                   >
                     {icons[it.path] ? (
@@ -561,6 +567,40 @@ export function Dock() {
               >
                 在资源管理器中显示
               </button>
+              <button
+                type="button"
+                className={styles.menuItem}
+                onClick={() =>
+                  setMenu((m) => (m ? { ...m, showGroups: !m.showGroups } : m))
+                }
+              >
+                添加到收纳箱…
+              </button>
+              {menu.showGroups && (
+                <div className={styles.menuGroup}>
+                  {groups.filter((g) => g.id !== DESKTOP_GROUP_ID).length === 0 ? (
+                    <span className={styles.menuEmpty}>暂无收纳箱</span>
+                  ) : (
+                    groups
+                      .filter((g) => g.id !== DESKTOP_GROUP_ID)
+                      .map((g) => (
+                        <button
+                          key={g.id}
+                          type="button"
+                          className={styles.menuItem}
+                          onClick={() => {
+                            // group_add_item 会广播 groups-changed，收纳箱列表自动收敛
+                            void groupAddItem(g.id, menu.path)
+                              .catch((e) => console.error("add to group failed", e))
+                              .finally(closeMenu);
+                          }}
+                        >
+                          {g.name}
+                        </button>
+                      ))
+                  )}
+                </div>
+              )}
               <button
                 type="button"
                 className={styles.menuItem}
