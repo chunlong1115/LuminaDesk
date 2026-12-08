@@ -5,9 +5,13 @@
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  /* 类型强调色（下方按 data-kind 覆盖） */
+  /* 类型强调色（下方按 data-kind 覆盖；单卡设置会以内联 --accent 覆盖） */
   --accent: 120, 150, 255;
-  border-radius: 18px;
+  /* 单卡外观默认值：未设置时全部跟随全局 */
+  --widget-text: #eef2f8;
+  --widget-radius: 18px;
+  --widget-opacity: 1;
+  border-radius: var(--widget-radius);
   border: 1px solid rgba(255, 255, 255, 0.07);
   background:
     radial-gradient(140% 100% at 15% 0%, rgba(var(--accent), 0.16), transparent 58%),
@@ -15,8 +19,9 @@
   box-shadow:
     0 12px 30px rgba(0, 0, 0, 0.28),
     inset 0 0.5px 0 rgba(255, 255, 255, 0.1);
-  color: #eef2f8;
-  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  color: var(--widget-text);
+  font-family: var(--widget-font, "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif);
+  opacity: var(--widget-opacity);
   pointer-events: auto;
   user-select: none;
   overflow: hidden;
@@ -26,6 +31,18 @@
     box-shadow 0.18s ease;
   /* 限制样式/布局/绘制的重算范围：拖动或数据刷新只影响本卡片 */
   contain: layout paint style;
+}
+
+/* 纯色材质：不跟随壁纸玻璃，使用稳定的深色底板 */
+.box[data-material="solid"] {
+  background: linear-gradient(180deg, rgba(38, 41, 48, 0.94), rgba(24, 26, 31, 0.96));
+}
+
+/* 无底板：只保留内容与交互，不绘制背景/边框/投影 */
+.box[data-material="none"] {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
 }
 
 .box[data-kind="clock"] {
@@ -58,7 +75,7 @@
 
 /* 折叠胶囊：细长药丸 */
 .collapsedBox {
-  border-radius: 21px;
+  border-radius: min(21px, var(--widget-radius, 21px));
 }
 
 .capsule {

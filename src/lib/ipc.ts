@@ -57,6 +57,19 @@ export interface HitRegion {
 
 export type WidgetKind = "clock" | "date" | "notes" | "todo" | "cpuMem" | "music";
 
+/** 单卡外观覆盖（与 Rust commands::widgets::WidgetStyle 对齐；空字段 = 跟随全局） */
+export interface WidgetStyle {
+  accent_color?: string;
+  text_color?: string;
+  font_family?: string;
+  /** glass / solid / none */
+  material?: "glass" | "solid" | "none";
+  /** 圆角（逻辑像素） */
+  radius?: number;
+  /** 整体不透明度 0-100 */
+  opacity?: number;
+}
+
 /** 组件配置（与 Rust commands::widgets::WidgetConfig 对齐） */
 export interface WidgetConfig {
   id: string;
@@ -74,6 +87,8 @@ export interface WidgetConfig {
   name?: string;
   /** 所属显示器（v2；旧数据由 Rust 迁移为 primary） */
   display_id?: string;
+  /** 单卡外观覆盖；空对象表示全部跟随全局 */
+  style?: WidgetStyle;
 }
 
 /** 便签（与 Rust commands::widgets::NoteItem 对齐） */

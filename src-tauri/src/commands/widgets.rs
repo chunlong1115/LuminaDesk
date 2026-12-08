@@ -17,6 +17,30 @@ pub const MIN_WIDGET_W: i32 = 160;
 pub const MIN_WIDGET_H: i32 = 96;
 pub const MAX_WIDGET_SIZE: i32 = 4000;
 
+/// 单卡外观覆盖（空字段表示跟随全局外观；全部为可选增量字段，
+/// 旧 widgets.json 无该对象时 serde 补默认值，不需要版本迁移）
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WidgetStyle {
+    /// 强调色（#RRGGBB；前端转 r,g,b 三元组供 rgba(var(--accent), a) 使用）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_color: Option<String>,
+    /// 文字色（#RRGGBB）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_color: Option<String>,
+    /// 字体族；空串按未设置处理
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_family: Option<String>,
+    /// 材质：glass / solid / none；未设置 = 跟随全局毛玻璃
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+    /// 圆角（逻辑像素，0-32）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<u32>,
+    /// 整体不透明度（0-100，100 = 完全不透明）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<u32>,
+}
+
 /// 组件配置（kind 与前端 WidgetKind 对齐；x/y/w/h 为浮层逻辑坐标/尺寸）
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WidgetConfig {
@@ -41,6 +65,9 @@ pub struct WidgetConfig {
     /// 所属显示器（v2 新增；旧数据迁移为 primary）
     #[serde(default = "crate::persistence::default_display_id")]
     pub display_id: String,
+    /// 单卡外观覆盖；空对象表示全部跟随全局
+    #[serde(default)]
+    pub style: WidgetStyle,
 }
 
 /// 便签（w/h 为逻辑尺寸，缩放范围由前端 clampNoteSize 钳制）
@@ -126,6 +153,7 @@ pub(crate) fn default_widgets() -> Vec<WidgetConfig> {
             locked: false,
             name: None,
             display_id: default_display_id(),
+            style: WidgetStyle::default(),
         }
     })
     .collect()
@@ -198,6 +226,39 @@ pub(crate) fn save_store_at(path: &Path, store: &WidgetStore) -> Result<(), Stri
     atomic_write(path, &next).map_err(|e| e.to_string())
 }
 
+/// 单卡外观校验：非法值回退为「跟随全局」（None），数值钳位到安全范围。
+pub(crate) fn normalize_style(style: WidgetStyle) -> WidgetStyle {
+    WidgetStyle {
+        accent_color: style.accent_color.and_then(normalize_hex_color),
+        text_color: style.text_color.and_then(normalize_hex_color),
+        font_family: style.font_family.and_then(|f| {
+            let f = f.trim().chars().take(128).collect::<String>();
+            if f.is_empty() {
+                None
+            } else {
+                Some(f)
+            }
+        }),
+        material: style.material.and_then(|m| match m.as_str() {
+            "glass" | "solid" | "none" => Some(m),
+            _ => None,
+        }),
+        radius: style.radius.map(|r| r.min(32)),
+        opacity: style.opacity.map(|o| o.min(100)),
+    }
+}
+
+/// `#RRGGBB` 校验；大小写不敏感，统一保留原输入格式
+fn normalize_hex_color(v: String) -> Option<String> {
+    let s = v.trim();
+    let bytes = s.as_bytes();
+    if bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(|b| b.is_ascii_hexdigit()) {
+        Some(s.to_string())
+    } else {
+        None
+    }
+}
+
 /// 旧配置尺寸回填（w/h 缺失为 0）+ 上下限钳位
 pub(crate) fn normalize_widget(mut cfg: WidgetConfig) -> WidgetConfig {
     let (dw, dh) = default_size(&cfg.kind);
@@ -212,6 +273,7 @@ pub(crate) fn normalize_widget(mut cfg: WidgetConfig) -> WidgetConfig {
     if cfg.display_id.trim().is_empty() {
         cfg.display_id = default_display_id();
     }
+    cfg.style = normalize_style(cfg.style);
     cfg
 }
 
@@ -374,6 +436,7 @@ mod tests {
             locked: false,
             name: None,
             display_id: default_display_id(),
+            style: WidgetStyle::default(),
         }
     }
 
@@ -424,6 +487,7 @@ mod tests {
             locked: false,
             name: None,
             display_id: default_display_id(),
+            style: WidgetStyle::default(),
         };
         assert_eq!(normalize_widget(old), cfg("clock", 0, 0));
         // 过小 → 下限；过大 → 上限
@@ -494,6 +558,71 @@ mod tests {
         assert!(out
             .iter()
             .any(|w| w.id == "clock" && w.x == 100 && w.y == 50));
+    }
+
+    #[test]
+    fn normalize_style_keeps_valid_and_drops_invalid() {
+        let valid = WidgetStyle {
+            accent_color: Some("#12AbEf".into()),
+            text_color: Some("#ffffff".into()),
+            font_family: Some("  Microsoft YaHei UI  ".into()),
+            material: Some("solid".into()),
+            radius: Some(24),
+            opacity: Some(80),
+        };
+        let n = normalize_style(valid);
+        assert_eq!(n.accent_color.as_deref(), Some("#12AbEf"));
+        assert_eq!(n.text_color.as_deref(), Some("#ffffff"));
+        assert_eq!(n.font_family.as_deref(), Some("Microsoft YaHei UI"));
+        assert_eq!(n.material.as_deref(), Some("solid"));
+        assert_eq!(n.radius, Some(24));
+        assert_eq!(n.opacity, Some(80));
+
+        let invalid = WidgetStyle {
+            accent_color: Some("red".into()),
+            text_color: Some("#12345".into()),
+            font_family: Some("   ".into()),
+            material: Some("gold".into()),
+            radius: Some(999),
+            opacity: Some(999),
+        };
+        let n = normalize_style(invalid);
+        assert_eq!(
+            n,
+            WidgetStyle {
+                radius: Some(32),
+                opacity: Some(100),
+                ..WidgetStyle::default()
+            }
+        );
+    }
+
+    #[test]
+    fn style_is_additive_for_legacy_widgets_json() {
+        // 旧配置无 style 字段 → serde 补默认空对象，不会破坏反序列化
+        let legacy: WidgetConfig = serde_json::from_str(
+            r#"{"id":"clock","kind":"clock","x":1,"y":2,"w":200,"h":96,"collapsed":false,"locked":false}"#,
+        )
+        .expect("旧组件配置应可反序列化");
+        assert_eq!(legacy.style, WidgetStyle::default());
+        // 序列化时省略全部空字段，保持文件简洁
+        let raw = serde_json::to_value(WidgetStyle::default()).unwrap();
+        assert_eq!(raw, serde_json::json!({}));
+    }
+
+    #[test]
+    fn normalize_widget_applies_style_normalization() {
+        let mut c = cfg("music", 10, 20);
+        c.style = WidgetStyle {
+            accent_color: Some("#zzzzzz".into()),
+            material: Some("none".into()),
+            radius: Some(999),
+            ..WidgetStyle::default()
+        };
+        let n = normalize_widget(c);
+        assert_eq!(n.style.accent_color, None);
+        assert_eq!(n.style.material.as_deref(), Some("none"));
+        assert_eq!(n.style.radius, Some(32));
     }
 
     #[test]

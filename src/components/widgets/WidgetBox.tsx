@@ -10,6 +10,7 @@ import {
   clampWidgetSize,
 } from "../../lib/widgetLayout";
 import { useWidgets } from "../../stores/widgets";
+import { widgetMaterial, widgetStyleVars } from "../../lib/widgetStyle";
 import { GlassSurface } from "../glass/GlassSurface";
 import styles from "./WidgetBox.module.css";
 
@@ -117,6 +118,8 @@ export function WidgetBox({
   const shown: Frame = frame ?? { x: config.x, y: config.y, w: config.w, h: config.h };
   const outerW = config.collapsed ? capsuleWidth(config.kind) : shown.w;
   const outerH = config.collapsed ? CAPSULE_H : shown.h;
+  const material = widgetMaterial(config.style);
+  const styleVars = widgetStyleVars(config.style);
 
   const toggleCollapsed = () => {
     if (dragRef.current) return;
@@ -216,10 +219,17 @@ export function WidgetBox({
   return (
     <div
       className={`${styles.box} ${config.collapsed ? styles.collapsedBox : ""}`}
-      style={{ left: shown.x, top: shown.y, width: outerW, height: outerH }}
+      style={{
+        left: shown.x,
+        top: shown.y,
+        width: outerW,
+        height: outerH,
+        ...styleVars,
+      }}
       data-hit-region=""
       data-widget-id={config.id}
       data-kind={config.kind}
+      data-material={material}
       onPointerDown={(e) => {
         if (isInteractive(e.target)) return;
         begin(e, "move");
@@ -232,7 +242,9 @@ export function WidgetBox({
         toggleCollapsed();
       }}
     >
-      <GlassSurface x={shown.x} y={shown.y} w={outerW} h={outerH} />
+      {material === "glass" && (
+        <GlassSurface x={shown.x} y={shown.y} w={outerW} h={outerH} />
+      )}
       {config.collapsed ? (
         <div className={styles.capsule}>
           <span className={styles.capsuleIcon}>
