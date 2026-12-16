@@ -1,10 +1,14 @@
 //! 小组件层点击穿透（WM_NCHITTEST）纯逻辑与共享数据。
-//! 前端上报可点击矩形区（物理像素、客户区坐标），Rust 侧共享列表供窗口过程命中判定：
-//! 非组件区返回 HTTRANSPARENT 透传给下层窗口（桌面图标），组件区正常接收。
-//! 窗口子类化在 widgets_layer（Win32 密集，与 host/attach 同约定不做单测）。
+//! 前端按窗口上报可点击矩形区（物理像素、客户区坐标），Rust 侧按窗口 label
+//! 共享列表供各自窗口过程命中判定：非组件区返回 HTTRANSPARENT 透传给下层窗口
+//! （桌面图标），组件区正常接收。
+//!
+//! 按 label 隔离是新增 `chrome-0` 浮层的前置：两个浮层窗口各有自己的命中区与
+//! 拖动锁，互不覆盖。窗口子类化在 widgets_layer / chrome_window（Win32 密集，
+//! 与 host/attach 同约定不做单测）。
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::RwLock;
+use std::collections::{HashMap, HashSet};
+use std::sync::{OnceLock, RwLock};
 
 /// 可点击矩形区（物理像素，客户区坐标）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -22,32 +26,54 @@ impl HitRegion {
     }
 }
 
-/// 共享可点击区（WM_NCHITTEST 高频读、前端布局变更低频写 → RwLock）
-static REGIONS: RwLock<Vec<HitRegion>> = RwLock::new(Vec::new());
+/// 各窗口可点击区（WM_NCHITTEST 高频读、前端布局变更低频写 → RwLock）。
+/// HashMap 非 const 构造，故用 OnceLock 惰性初始化。
+static REGIONS: OnceLock<RwLock<HashMap<String, Vec<HitRegion>>>> = OnceLock::new();
 
-/// 拖动/缩放命中锁：置位期间整窗按客户区处理（不返回 HTTRANSPARENT），
-/// 指针越出组件矩形（拖到桌面空白处）仍由浮层窗口接收鼠标，拖动不中断。
+/// 各窗口拖动/缩放命中锁：置位期间该窗口整窗按客户区处理（不返回 HTTRANSPARENT），
+/// 指针越出组件矩形（拖到桌面空白处）仍由该浮层窗口接收鼠标，拖动不中断。
 /// 前端 pointerdown 置位、pointerup/cancel/失焦复位。
-static HIT_LOCKED: AtomicBool = AtomicBool::new(false);
+static HIT_LOCKS: OnceLock<RwLock<HashSet<String>>> = OnceLock::new();
 
-/// 设置拖动命中锁（前端拖动/缩放开始/结束时调用）
-pub fn set_hit_locked(locked: bool) {
-    HIT_LOCKED.store(locked, Ordering::SeqCst);
+fn regions_map() -> &'static RwLock<HashMap<String, Vec<HitRegion>>> {
+    REGIONS.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
-/// 当前是否处于拖动命中锁（窗口过程 WM_NCHITTEST 读取）
-pub fn hit_locked() -> bool {
-    HIT_LOCKED.load(Ordering::SeqCst)
+fn locks() -> &'static RwLock<HashSet<String>> {
+    HIT_LOCKS.get_or_init(|| RwLock::new(HashSet::new()))
 }
 
-/// 前端上报最新可点击区（整体替换）
-pub fn set_regions(regions: Vec<HitRegion>) {
-    *REGIONS.write().unwrap() = regions;
+/// 设置拖动命中锁（指定窗口的前端拖动/缩放开始/结束时调用）
+pub fn set_hit_locked(label: &str, locked: bool) {
+    let mut set = locks().write().unwrap();
+    if locked {
+        set.insert(label.to_string());
+    } else {
+        set.remove(label);
+    }
 }
 
-/// 当前可点击区快照（窗口过程命中判定用）
-pub fn regions_snapshot() -> Vec<HitRegion> {
-    REGIONS.read().unwrap().clone()
+/// 指定窗口当前是否处于拖动命中锁（窗口过程 WM_NCHITTEST 读取）
+pub fn hit_locked(label: &str) -> bool {
+    locks().read().unwrap().contains(label)
+}
+
+/// 指定窗口前端上报最新可点击区（整体替换）
+pub fn set_regions(label: &str, regions: Vec<HitRegion>) {
+    regions_map()
+        .write()
+        .unwrap()
+        .insert(label.to_string(), regions);
+}
+
+/// 指定窗口当前可点击区快照（窗口过程命中判定用）
+pub fn regions_snapshot(label: &str) -> Vec<HitRegion> {
+    regions_map()
+        .read()
+        .unwrap()
+        .get(label)
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// 命中判定纯函数：点（客户区坐标）是否落在任一可点击区
@@ -98,20 +124,47 @@ mod tests {
     }
 
     #[test]
-    fn regions_set_and_snapshot() {
-        set_regions(vec![r(1, 2, 3, 4)]);
-        assert_eq!(regions_snapshot(), vec![r(1, 2, 3, 4)]);
-        set_regions(vec![]);
-        assert!(regions_snapshot().is_empty());
+    fn regions_set_and_snapshot_per_label() {
+        // 每个用例使用独立 label：测试并行执行，共享全局表不能互相干扰
+        set_regions("t-regions-a", vec![r(1, 2, 3, 4)]);
+        assert_eq!(regions_snapshot("t-regions-a"), vec![r(1, 2, 3, 4)]);
+        // 未上报过的窗口返回空列表（全穿透），不串用其它窗口的区域
+        assert!(regions_snapshot("t-regions-b").is_empty());
+        set_regions("t-regions-a", vec![]);
+        assert!(regions_snapshot("t-regions-a").is_empty());
     }
 
     #[test]
-    fn hit_lock_toggle() {
-        set_hit_locked(true);
-        assert!(hit_locked());
-        set_hit_locked(false);
-        assert!(!hit_locked());
-        // 默认关闭（复位后不影响后续用例）
-        assert!(!hit_locked());
+    fn two_windows_regions_are_isolated() {
+        set_regions("t-iso-a", vec![r(0, 0, 100, 100)]);
+        set_regions("t-iso-b", vec![r(0, 0, 1920, 40)]);
+
+        // 各自读到自己的区域，互不覆盖
+        assert_eq!(regions_snapshot("t-iso-a"), vec![r(0, 0, 100, 100)]);
+        assert_eq!(regions_snapshot("t-iso-b"), vec![r(0, 0, 1920, 40)]);
+
+        // 更新一个窗口不影响另一个
+        set_regions("t-iso-b", vec![r(0, 1040, 1920, 40)]);
+        assert_eq!(regions_snapshot("t-iso-a"), vec![r(0, 0, 100, 100)]);
+        assert_eq!(regions_snapshot("t-iso-b"), vec![r(0, 1040, 1920, 40)]);
+
+        set_regions("t-iso-a", vec![]);
+        set_regions("t-iso-b", vec![]);
+    }
+
+    #[test]
+    fn hit_lock_toggle_per_label() {
+        set_hit_locked("t-lock-a", true);
+        assert!(hit_locked("t-lock-a"));
+        // 命中锁不跨窗口：另一窗口仍按精确区域穿透
+        assert!(!hit_locked("t-lock-b"));
+
+        set_hit_locked("t-lock-b", true);
+        set_hit_locked("t-lock-a", false);
+        assert!(!hit_locked("t-lock-a"));
+        assert!(hit_locked("t-lock-b"));
+
+        set_hit_locked("t-lock-b", false);
+        assert!(!hit_locked("t-lock-b"));
     }
 }

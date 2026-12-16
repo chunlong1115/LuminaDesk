@@ -6,6 +6,7 @@ import { DateWidget } from "./Date";
 import { Music } from "./Music";
 import { Notes } from "./Notes";
 import { Todo } from "./Todo";
+import { Weather } from "./Weather";
 import { WidgetBox } from "./WidgetBox";
 import styles from "./WidgetsLayer.module.css";
 
@@ -17,6 +18,7 @@ const RENDERERS: Record<WidgetKind, ComponentType> = {
   notes: Notes,
   todo: Todo,
   music: Music,
+  weather: Weather,
 };
 
 /**

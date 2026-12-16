@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "主窗口与桌面层窗口的默认能力",
-  "windows": ["control", "container-*", "widgets-*"],
+  "windows": ["control", "container-*", "widgets-*", "chrome-0"],
   "permissions": [
     "core:default",
     "opener:default",

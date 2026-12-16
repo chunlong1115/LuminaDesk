@@ -484,7 +484,7 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -627,6 +627,245 @@
   color: rgba(238, 242, 248, 0.3);
 }
 
+/* 空态内嵌频谱：与音乐卡片同宽，贴底对齐 */
+.musicEmpty .spectrumBarsCompact {
+  width: 100%;
+  margin-top: 4px;
+}
+
+/* ---- 天气（当前天气 + 多日趋势；Open-Meteo 主源 / wttr.in 备用） ---- */
+
+.weather {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.weatherHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-height: 20px;
+}
+
+.weatherCity {
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--widget-text, #eef2f8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.weatherRefresh {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(238, 242, 248, 0.7);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.weatherRefresh:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+.weatherRefresh:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.weatherSpin svg {
+  animation: weatherSpin 900ms linear infinite;
+}
+
+@keyframes weatherSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.weatherMain {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.weatherTemp {
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.5px;
+  color: var(--widget-text, #f4f7fc);
+  font-variant-numeric: tabular-nums;
+}
+
+.weatherMeta {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.weatherDesc {
+  font-size: 11.5px;
+  color: rgba(238, 242, 248, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.weatherRange {
+  font-size: 10.5px;
+  color: rgba(238, 242, 248, 0.45);
+  font-variant-numeric: tabular-nums;
+}
+
+.weatherStats {
+  display: flex;
+  gap: 12px;
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: rgba(238, 242, 248, 0.42);
+  font-variant-numeric: tabular-nums;
+}
+
+.weatherTrend {
+  display: flex;
+  justify-content: space-between;
+  gap: 2px;
+  flex: 0 0 auto;
+  padding: 5px 4px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  overflow: hidden;
+}
+
+.weatherDay {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px 0;
+  border-radius: 8px;
+}
+
+.weatherDayName {
+  font-size: 9.5px;
+  color: rgba(238, 242, 248, 0.42);
+  white-space: nowrap;
+}
+
+.weatherDayTemp {
+  display: flex;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  font-size: 9.5px;
+  color: rgba(238, 242, 248, 0.78);
+  font-variant-numeric: tabular-nums;
+}
+
+.weatherDayTemp em {
+  font-style: normal;
+  color: rgba(238, 242, 248, 0.38);
+}
+
+.weatherFoot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  margin-top: auto;
+  padding: 0 2px;
+  font-size: 9.5px;
+  color: rgba(238, 242, 248, 0.3);
+}
+
+.weatherStale {
+  color: rgba(251, 191, 36, 0.72);
+}
+
+.weatherError {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 120, 120, 0.12);
+  font-size: 10px;
+  color: rgba(255, 150, 150, 0.9);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.weatherPlaceholder {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  color: rgba(238, 242, 248, 0.45);
+  text-align: center;
+}
+
+.weatherEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  font-size: 11.5px;
+  color: rgba(238, 242, 248, 0.5);
+}
+
+.weatherLink {
+  padding: 3px 10px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(var(--accent), 0.18);
+  color: #fff;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.weatherLink:hover {
+  background: rgba(var(--accent), 0.3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weatherSpin svg {
+    animation: none;
+  }
+}
+
 /* ---- 待办 ---- */
 
 .todo {
@@ -756,4 +995,77 @@
 
 .todoRemove:hover {
   color: #ff9d9d;
+}
+
+/* ---- 音频频谱（WASAPI 环回；仅能量电平，无录音/落盘） ---- */
+
+/*
+ * 柱体承载容器：结构扁平化——无底板、无描边，柱体直接平铺在卡片上；
+ * 横向不留内边距，柱体与底脚说明行同宽对齐。
+ */
+.spectrumBars {
+  box-sizing: border-box;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: flex-end;
+  gap: 3px;
+  min-height: 0;
+  padding: 8px 0;
+  background: transparent;
+  will-change: transform, height;
+}
+
+/* 内嵌音乐卡片的紧凑频谱：取消上下留白、降低高度、缩小柱间距 */
+.spectrumBarsCompact {
+  flex: 0 0 28px;
+  align-self: stretch;
+  width: 100%;
+  height: 28px;
+  gap: 2px;
+  padding: 0;
+  margin: 0;
+}
+
+.spectrumBarsCompact .spectrumBar {
+  min-height: 3px;
+  border-radius: 1.5px 1.5px 0 0;
+  box-shadow: 0 0 5px rgba(var(--accent), 0.26);
+}
+
+.spectrumBar {
+  flex: 1 1 0;
+  min-width: 2px;
+  min-height: 4px;
+  border-radius: 2px 2px 0 0;
+  /* 基于强调色的垂直渐变：底部深（低透明度叠深底）→ 顶部亮，随主题色同步 */
+  background: linear-gradient(
+    0deg,
+    rgba(var(--accent), 0.18),
+    rgba(var(--accent), 0.62),
+    rgba(var(--accent), 1)
+  );
+  box-shadow: 0 0 6px rgba(var(--accent), 0.32);
+  transform-origin: bottom center;
+  transition: height 0.1s ease-out;
+  /* 错峰跳动：--bar-i 由组件内联注入，形成波浪感 */
+  animation: spectrumWave 2.4s ease-in-out infinite;
+  animation-delay: calc(var(--bar-i, 0) * 55ms);
+  will-change: transform, height;
+}
+
+@keyframes spectrumWave {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+
+  50% {
+    transform: scaleY(0.88);
+  }
+}
+
+/* 静音/无输出时降低不透明度并暂停波浪动画，避免无意义抖动 */
+.spectrumBars[data-silent] .spectrumBar {
+  opacity: 0.26;
+  animation-play-state: paused;
 }

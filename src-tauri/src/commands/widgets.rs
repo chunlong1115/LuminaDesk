@@ -115,7 +115,9 @@ impl Default for WidgetStore {
 pub const WIDGETS_CHANGED: &str = "lumina://widgets-changed";
 
 /// 合法组件类型（与前端 WidgetKind 对齐）
-pub const VALID_KINDS: [&str; 6] = ["clock", "date", "cpuMem", "notes", "todo", "music"];
+pub const VALID_KINDS: [&str; 7] = [
+    "clock", "date", "cpuMem", "notes", "todo", "music", "weather",
+];
 
 /// 各类型默认盒子尺寸（逻辑像素；与前端 defaultWidgetSize 对齐）
 pub(crate) fn default_size(kind: &str) -> (i32, i32) {
@@ -125,6 +127,7 @@ pub(crate) fn default_size(kind: &str) -> (i32, i32) {
         "cpuMem" => (240, 160),
         "notes" => (300, 240),
         "music" => (280, 176),
+        "weather" => (280, 220),
         _ => (280, 360), // todo 及未知类型兜底
     }
 }
@@ -167,7 +170,15 @@ pub(crate) fn is_valid_kind(kind: &str) -> bool {
 // ---- 纯函数：列表增删（命令层复用，可单测） ----
 
 pub(crate) fn upsert_widget(list: &[WidgetConfig], cfg: &WidgetConfig) -> Vec<WidgetConfig> {
-    let mut out = list.to_vec();
+    // 时钟全局唯一：写入新的 clock 时移除其它 clock 实例（含旧默认 id "clock"）
+    let mut out: Vec<WidgetConfig> = if cfg.kind == "clock" {
+        list.iter()
+            .filter(|w| w.kind != "clock" || w.id == cfg.id)
+            .cloned()
+            .collect()
+    } else {
+        list.to_vec()
+    };
     match out.iter_mut().find(|w| w.id == cfg.id) {
         Some(slot) => *slot = cfg.clone(),
         None => out.push(cfg.clone()),
@@ -287,11 +298,29 @@ pub(crate) fn load_or_default(path: &Path) -> WidgetStore {
                 s.schema_version = 1;
             }
             let legacy = s.widgets.iter().any(|w| w.w <= 0 || w.h <= 0);
-            s.widgets = if legacy {
+            let normalized = if legacy {
                 default_widgets()
             } else {
-                s.widgets.into_iter().map(normalize_widget).collect()
+                s.widgets
+                    .into_iter()
+                    .filter(|w| is_valid_kind(&w.kind)) // 清理已移除类型（如仅频谱组件）
+                    .map(normalize_widget)
+                    .collect()
             };
+            // 时钟唯一：历史重复时钟只保留首个
+            let mut seen_clock = false;
+            s.widgets = normalized
+                .into_iter()
+                .filter(|w| {
+                    if w.kind == "clock" {
+                        if seen_clock {
+                            return false;
+                        }
+                        seen_clock = true;
+                    }
+                    true
+                })
+                .collect();
             s
         })
         .unwrap_or_else(|| WidgetStore {
@@ -541,9 +570,46 @@ mod tests {
         for k in VALID_KINDS {
             assert!(is_valid_kind(k));
         }
-        assert!(!is_valid_kind("weather"));
+        assert!(is_valid_kind("weather"));
+        assert!(!is_valid_kind("calendar"));
+        assert!(!is_valid_kind("spectrum")); // 独立频谱组件已移除（音乐卡片内嵌）
         assert!(!is_valid_kind(""));
         assert!(!is_valid_kind("Clock")); // 大小写敏感
+    }
+
+    #[test]
+    fn legacy_spectrum_and_duplicate_clock_are_cleaned() {
+        let dir = unique_dir("cleanup");
+        let path = dir.join("widgets.json");
+        let mut clock2 = cfg("clock", 500, 200);
+        clock2.id = "clock-2".into();
+        let spectrum = cfg("spectrum", 10, 10);
+        save_store_at(
+            &path,
+            &WidgetStore {
+                widgets: vec![cfg("clock", 100, 100), clock2, spectrum, cfg("date", 900, 100)],
+                notes: vec![],
+                todos: vec![],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let store = load_or_default(&path);
+        assert_eq!(
+            store.widgets.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
+            vec!["clock", "date"]
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn upsert_clock_replaces_existing_clock() {
+        let mut second = cfg("clock", 500, 200);
+        second.id = "clock-2".into();
+        let out = upsert_widget(&[cfg("clock", 100, 100), cfg("date", 900, 100)], &second);
+        let clocks: Vec<_> = out.iter().filter(|w| w.kind == "clock").collect();
+        assert_eq!(clocks.len(), 1);
+        assert_eq!(clocks[0].id, "clock-2");
     }
 
     #[test]

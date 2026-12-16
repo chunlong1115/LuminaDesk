@@ -8,6 +8,7 @@ import {
   desktopIconsGet,
   desktopIconsSet,
   desktopMenuSet,
+  displayList,
   EVENTS,
   glassRefresh,
   groupCreate,
@@ -24,15 +25,27 @@ import {
   widgetsList,
   widgetsRemove,
   widgetsUpsert,
+  weatherGet,
+  weatherRefresh,
+  weatherSearchCity,
+  weatherSetLocation,
   type AppSettings,
+  type CityHit,
   type ConfigStatus,
+  type DisplayInfo,
   type GroupEntry,
+  type WeatherLocation,
   type WidgetConfig,
   type WidgetKind,
   type WidgetStyle,
 } from "../../lib/ipc";
 import { useSettings } from "../../stores/settings";
 import { useDock } from "../../stores/dock";
+import {
+  TOPBAR_MODULE_LABELS,
+  TOPBAR_MODULES,
+  useTopbar,
+} from "../../stores/topbar";
 import {
   ACCENT_PRESETS,
   clampOpacity,
@@ -635,6 +648,131 @@ function SliderRow({
   );
 }
 
+/** 天气城市：搜索（Open-Meteo 地理编码）→ 选择 → 保存并立即刷新 */
+function WeatherCityPicker({
+  disabled,
+  onStatus,
+}: {
+  disabled?: boolean;
+  onStatus: (status: string) => void;
+}) {
+  const [current, setCurrent] = useState<WeatherLocation | null>(null);
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<CityHit[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  useEffect(() => {
+    void weatherGet()
+      .then((s) => setCurrent(s.location))
+      .catch(() => {});
+  }, []);
+
+  const search = async () => {
+    const q = query.trim();
+    if (!q || disabled || searching) return;
+    setSearching(true);
+    try {
+      const list = await weatherSearchCity(q);
+      setHits(list);
+      if (list.length === 0) onStatus("没有找到匹配的城市");
+    } catch (e) {
+      onStatus(`城市搜索失败: ${e}`);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const choose = async (hit: CityHit) => {
+    if (disabled) return;
+    try {
+      await weatherSetLocation({
+        name: hit.name,
+        latitude: hit.latitude,
+        longitude: hit.longitude,
+        country: hit.country,
+        admin1: hit.admin1,
+        timezone: hit.timezone,
+      });
+      setCurrent({
+        name: hit.name,
+        latitude: hit.latitude,
+        longitude: hit.longitude,
+        country: hit.country,
+        admin1: hit.admin1,
+        timezone: hit.timezone,
+      });
+      setHits([]);
+      setQuery("");
+      const result = await weatherRefresh(true);
+      onStatus(
+        result.error
+          ? `城市已保存，但天气获取失败: ${result.error}`
+          : "天气已更新",
+      );
+    } catch (e) {
+      onStatus(`保存城市失败: ${e}`);
+    }
+  };
+
+  return (
+    <>
+      <SettingRow
+        label="当前城市"
+        desc="天气卡共用同一城市；只保存名称与经纬度，不做 IP 定位"
+        control={
+          <span className={styles.badge}>
+            {current
+              ? [current.name, current.admin1, current.country]
+                  .filter(Boolean)
+                  .join(" · ")
+              : "未设置"}
+          </span>
+        }
+      />
+      <div className={styles.citySearch}>
+        <input
+          className={styles.cityInput}
+          placeholder="输入城市名，如：北京 / Shanghai"
+          value={query}
+          disabled={disabled || searching}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void search();
+          }}
+        />
+        <button
+          className={styles.btn}
+          disabled={disabled || searching || !query.trim()}
+          onClick={() => void search()}
+        >
+          {searching ? "搜索中…" : "搜索"}
+        </button>
+      </div>
+      {hits.length > 0 && (
+        <div className={styles.cityList}>
+          {hits.map((h) => (
+            <button
+              key={`${h.id}-${h.latitude}-${h.longitude}`}
+              type="button"
+              className={styles.cityItem}
+              disabled={disabled}
+              onClick={() => void choose(h)}
+            >
+              <span className={styles.cityItemName}>{h.name}</span>
+              <em className={styles.cityItemMeta}>
+                {[h.admin1, h.country].filter(Boolean).join(" · ") || "—"}
+              </em>
+            </button>
+          ))}
+        </div>
+      )}
+      <p className={styles.hint}>
+        天气数据由 Open-Meteo 提供（CC BY 4.0）；请求失败时自动降级展示本地缓存并标注更新时间。
+      </p>
+    </>
+  );
+}
+
 function PlaceholderPage({
   title,
   hint,
@@ -680,6 +818,7 @@ export function ControlPage() {
   const [selectedWidgetId, setSelectedWidgetId] = useState<string | null>(null);
   const [groups, setGroups] = useState<GroupEntry[]>([]);
   const [takeover, setTakeover] = useState(false);
+  const [displays, setDisplays] = useState<DisplayInfo[]>([]);
   const { desktopLayerEnabled, set } = useSettings();
   const dockEnabled = useDock((s) => s.enabled);
   const setDockEnabled = useDock((s) => s.setEnabled);
@@ -689,7 +828,24 @@ export function ControlPage() {
   const setDockIconSize = useDock((s) => s.setIconSize);
   const dockMagnification = useDock((s) => s.magnification);
   const setDockMagnification = useDock((s) => s.setMagnification);
+  const dockFloating = useDock((s) => s.floating);
+  const setDockFloating = useDock((s) => s.setFloating);
   const dockHydrated = useDock((s) => s.hydrated);
+
+  const topbarEnabled = useTopbar((s) => s.enabled);
+  const setTopbarEnabled = useTopbar((s) => s.setEnabled);
+  const topbarPosition = useTopbar((s) => s.position);
+  const setTopbarPosition = useTopbar((s) => s.setPosition);
+  const topbarDisplayId = useTopbar((s) => s.display_id);
+  const setTopbarDisplayId = useTopbar((s) => s.setDisplayId);
+  const topbarHeight = useTopbar((s) => s.height);
+  const setTopbarHeight = useTopbar((s) => s.setHeight);
+  const topbarModules = useTopbar((s) => s.modules);
+  const toggleTopbarModule = useTopbar((s) => s.toggleModule);
+  const moveTopbarModule = useTopbar((s) => s.moveModule);
+  const topbarAutoHide = useTopbar((s) => s.auto_hide_fullscreen);
+  const setTopbarAutoHide = useTopbar((s) => s.setAutoHide);
+  const topbarHydrated = useTopbar((s) => s.hydrated);
 
   const readOnly = config?.read_only ?? false;
 
@@ -724,6 +880,9 @@ export function ControlPage() {
     void configStatus().then(setConfig).catch(() => {});
     void autostartGet().then(setAutoStart).catch(() => {});
     void getVersion().then(setAppVersion).catch(() => {});
+    void displayList()
+      .then((snapshot) => setDisplays(snapshot.displays))
+      .catch(() => {});
   }, [set]);
 
   // 设置广播：Rust 落盘后各窗口收敛
@@ -854,8 +1013,20 @@ export function ControlPage() {
   };
 
   const addWidget = async () => {
-    const pos = nextWidgetPos(widgets);
+    if (addKind === "clock" && widgets.some((w) => w.kind === "clock")) {
+      setStatus("时钟组件已存在，无需重复添加");
+      return;
+    }
     const size = defaultWidgetSize(addKind);
+    const display = displays.find((d) => d.primary) ?? displays[0];
+    const scale = display?.scale_factor || 1;
+    const viewport = display
+      ? {
+          vw: Math.round(display.work_area.width / scale),
+          vh: Math.round(display.work_area.height / scale),
+        }
+      : { vw: 1536, vh: 816 };
+    const pos = nextWidgetPos(widgets, size, viewport);
     await upsertWidget({
       id: newWidgetId(addKind),
       kind: addKind,
@@ -963,11 +1134,43 @@ export function ControlPage() {
           desc="屏幕底部吸附放大，支持自动隐藏"
           disabled={readOnly || !dockHydrated}
         />
+        <SettingRow
+          label="Dock 显示模式"
+          desc="桌面带：仅桌面可见；悬浮：浮于所有窗口之上"
+          control={
+            <div className={styles.segmented}>
+              <button
+                type="button"
+                className={`${styles.segment} ${
+                  !dockFloating ? styles.segmentActive : ""
+                }`}
+                disabled={readOnly || !dockHydrated}
+                onClick={() => setDockFloating(false)}
+              >
+                桌面带
+              </button>
+              <button
+                type="button"
+                className={`${styles.segment} ${
+                  dockFloating ? styles.segmentActive : ""
+                }`}
+                disabled={readOnly || !dockHydrated}
+                onClick={() => setDockFloating(true)}
+              >
+                悬浮
+              </button>
+            </div>
+          }
+        />
         <Toggle
           checked={dockAutoHide}
           onChange={setDockAutoHide}
           label="Dock 自动隐藏"
-          desc="靠近屏幕底部热区时呼出"
+          desc={
+            dockFloating
+              ? "悬浮模式下收起，指针移到屏幕底边热区可再次唤出"
+              : "靠近屏幕底部热区时呼出"
+          }
           disabled={readOnly || !dockHydrated}
         />
         <SettingRow
@@ -1013,6 +1216,134 @@ export function ControlPage() {
               前往外观个性化
             </button>
           }
+        />
+      </Card>
+
+      <Card title="顶部信息条" hint="自建栏，不移动系统任务栏">
+        <Toggle
+          checked={topbarEnabled}
+          onChange={setTopbarEnabled}
+          label="启用顶部信息条"
+          desc="置顶显示时钟、媒体与系统状态；默认关闭"
+          disabled={readOnly || !topbarHydrated}
+        />
+        <SettingRow
+          label="位置"
+          desc="贴显示器工作区的顶部或底部"
+          control={
+            <div className={styles.segmented}>
+              <button
+                type="button"
+                className={`${styles.segment} ${
+                  topbarPosition === "top" ? styles.segmentActive : ""
+                }`}
+                disabled={readOnly || !topbarHydrated}
+                onClick={() => setTopbarPosition("top")}
+              >
+                顶部
+              </button>
+              <button
+                type="button"
+                className={`${styles.segment} ${
+                  topbarPosition === "bottom" ? styles.segmentActive : ""
+                }`}
+                disabled={readOnly || !topbarHydrated}
+                onClick={() => setTopbarPosition("bottom")}
+              >
+                底部
+              </button>
+            </div>
+          }
+        />
+        <SettingRow
+          label="显示器"
+          desc="多屏时选择信息条所在屏幕"
+          control={
+            <select
+              className={styles.select}
+              value={topbarDisplayId}
+              disabled={readOnly || !topbarHydrated}
+              onChange={(e) => setTopbarDisplayId(e.target.value)}
+              aria-label="顶部信息条显示器"
+            >
+              <option value="primary">主显示器</option>
+              {displays.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                  {d.primary ? "（主）" : ""}
+                </option>
+              ))}
+            </select>
+          }
+        />
+        <SliderRow
+          label="信息条高度"
+          desc="逻辑像素，28–72；过高会遮挡桌面内容"
+          value={topbarHeight}
+          min={28}
+          max={72}
+          unit="px"
+          disabled={readOnly || !topbarHydrated}
+          onCommit={setTopbarHeight}
+        />
+        <SettingRow
+          label="模块与顺序"
+          desc="勾选启用；箭头调整显示顺序"
+          control={
+            <div className={styles.moduleList}>
+              {TOPBAR_MODULES.map((m) => {
+                const on = topbarModules.includes(m);
+                const at = topbarModules.indexOf(m);
+                return (
+                  <div key={m} className={styles.moduleRow}>
+                    <label className={styles.moduleName}>
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        disabled={readOnly || !topbarHydrated}
+                        onChange={(e) => toggleTopbarModule(m, e.target.checked)}
+                      />
+                      {TOPBAR_MODULE_LABELS[m]}
+                    </label>
+                    {on && (
+                      <div className={styles.moduleOrder}>
+                        <button
+                          type="button"
+                          className={styles.miniBtn}
+                          disabled={readOnly || !topbarHydrated || at <= 0}
+                          onClick={() => moveTopbarModule(m, -1)}
+                          aria-label={`${TOPBAR_MODULE_LABELS[m]}上移`}
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.miniBtn}
+                          disabled={
+                            readOnly ||
+                            !topbarHydrated ||
+                            at < 0 ||
+                            at >= topbarModules.length - 1
+                          }
+                          onClick={() => moveTopbarModule(m, 1)}
+                          aria-label={`${TOPBAR_MODULE_LABELS[m]}下移`}
+                        >
+                          ↓
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          }
+        />
+        <Toggle
+          checked={topbarAutoHide}
+          onChange={setTopbarAutoHide}
+          label="全屏时自动隐藏"
+          desc="检测到全屏应用前台时收起，退出全屏后恢复"
+          disabled={readOnly || !topbarHydrated}
         />
       </Card>
 
@@ -1094,20 +1425,31 @@ export function ControlPage() {
               onChange={(e) => setAddKind(e.target.value as WidgetKind)}
             >
               {(Object.entries(WIDGET_KIND_LABELS) as [WidgetKind, string][]).map(
-                ([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ),
+                ([k, label]) => {
+                  const clockExists = k === "clock" && widgets.some((w) => w.kind === "clock");
+                  return (
+                    <option key={k} value={k} disabled={clockExists}>
+                      {clockExists ? `${label}（已存在）` : label}
+                    </option>
+                  );
+                },
               )}
             </select>
-            <button className={styles.btn} disabled={readOnly} onClick={() => void addWidget()}>
+            <button
+              className={styles.btn}
+              disabled={readOnly || (addKind === "clock" && widgets.some((w) => w.kind === "clock"))}
+              onClick={() => void addWidget()}
+            >
               添加
             </button>
           </div>
           <p className={styles.hint}>
             新建后会出现在桌面右上角附近，可直接拖动调整位置与大小。
           </p>
+        </Card>
+
+        <Card title="天气城市" hint="Open-Meteo · CC BY 4.0">
+          <WeatherCityPicker disabled={readOnly} onStatus={setStatus} />
         </Card>
 
         <div className={styles.widgetManager}>
@@ -1461,16 +1803,40 @@ export function ControlPage() {
         {config?.reason && <p className={styles.hint}>只读原因：{config.reason}</p>}
       </Card>
 
-      <Card title="第三方与数据来源" hint="批次 8 接入">
+      <Card title="第三方与数据来源" hint="许可证与署名">
         <SettingRow
           label="天气数据"
-          desc="Open-Meteo（CC BY 4.0，非商用免费额度）"
-          control={<span className={styles.badge}>待接入</span>}
+          desc="Open-Meteo（CC BY 4.0，免密钥、非商用免费额度）；wttr.in 作为备用源"
+          control={
+            <button
+              className={styles.btnGhost}
+              onClick={() =>
+                void openUrl("https://open-meteo.com/").catch((e) =>
+                  setStatus(`打开署名页失败: ${e}`),
+                )
+              }
+            >
+              署名
+            </button>
+          }
         />
         <SettingRow
           label="开源依赖"
           desc="React、Tauri、Zustand 等，许可证随安装包附随"
           control={<span className={styles.badge}>MIT / Apache-2.0</span>}
+        />
+      </Card>
+
+      <Card title="隐私与本地数据" hint="全部在本机处理">
+        <SettingRow
+          label="音频频谱"
+          desc="仅读取系统混音输出的频段能量用于绘制柱状图；不录音、不上传、不落盘"
+          control={<span className={styles.badge}>本机</span>}
+        />
+        <SettingRow
+          label="组件与设置"
+          desc={`所有配置仅保存在 ${config?.config_dir ?? "本地配置目录"}，不上传`}
+          control={<span className={styles.badge}>本机存储</span>}
         />
       </Card>
     </>

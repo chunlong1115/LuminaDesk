@@ -248,7 +248,7 @@
 | Dock 配置迁入 Rust | 高，复制 groups/widgets 持久化模式 | M | localStorage 双写、迁移丢失 | 改造，P0 |
 | Dock 图标尺寸/放大开关/收纳箱联动 | 高 | S–M | 命中区、图标缓存 | 已完成，P0 |
 | Dock 文件拖放打开 | 中 | M | Tauri 窗口拖放与桌面拖放冲突 | 仅 Spike，P1 |
-| Dock 悬浮模式 | 中，需要新顶层窗口与逐窗命中区 | L | z 序、全屏、任务栏、内存 | 改造，P1 |
+| Dock 悬浮模式 | 中，需要新顶层窗口与逐窗命中区 | L | z 序、全屏、任务栏、内存 | 已完成首版，P1 |
 | 顶部信息条 | 中，需要新窗口或复用灵动岛 | M–L | 全屏避让、多屏、性能 | 借鉴，P1 |
 | 任务栏替代 | 低 | XL | shell 接管、Win 键、托盘、误报 | 仅 Spike，P2 |
 | 移动原生任务栏 | 极低 | XL | 系统不兼容、更新失效 | 不引入 |
@@ -276,10 +276,10 @@
 
 | 编号 | 方向 | 交付内容 | 主要改动 | 前置条件 |
 |---|---|---|---|---|
-| P1-1 | 顶部信息条 | 顶部/底部可选信息条：时钟、媒体、系统状态、快捷入口；选择显示器、高度、模块顺序、显示桌面图标时自动隐藏 | 新增 `chrome_window.rs`、`TopBar` 组件、`topbar` 配置、控制台入口 | 确认「上置」采用自建栏；完成逐窗命中区改造 |
-| P1-2 | Dock | 悬浮模式：Dock 浮于普通窗口之上，支持全屏自动隐藏与触边唤出；默认仍为桌面带模式 | `chrome_window.rs`、Dock 渲染迁移、全屏检测 | 完成 P0-5；确认悬浮语义与逃生方式 |
-| P1-3 | 信息卡 | 天气卡片：缓存、失败退避、手动刷新、数据源署名、离线降级 | Rust 网络命令、`Weather.tsx`、`widgets.rs` 新 kind | 数据源与隐私说明确认 |
-| P1-4 | 信息卡 | 音频频谱卡片：WASAPI 环回采集、静音降级、可关闭；不录音、不落盘 | 新增 Rust 音频采集模块、`Spectrum.tsx` | 性能与隐私评审通过 |
+| P1-1 | 顶部信息条 | 顶部/底部可选信息条：时钟、媒体、系统状态、快捷入口；选择显示器、高度、模块顺序、全屏自动隐藏（已完成首版：`chrome-0` + `topbar.json`；"显示桌面图标时自动隐藏"后置） | 新增 `chrome_window.rs`、`TopBar` 组件、`topbar` 配置、控制台入口 | 确认「上置」采用自建栏；完成逐窗命中区改造（均已满足） |
+| P1-2 | Dock | 悬浮模式：Dock 浮于普通窗口之上，支持全屏自动隐藏与触边唤出；默认仍为桌面带模式（已完成首版：`dock.json.floating` + chrome-0 渲染；多屏 Dock 归入 P1-7） | `chrome_window.rs`、Dock 渲染迁移、全屏检测 | 完成 P0-5；确认悬浮语义与逃生方式（控制台开关 + Dock 右键切换） |
+| P1-3 | 信息卡 | 天气卡片：缓存、失败退避、手动刷新、数据源署名、离线降级（已完成首版：Rust 天气服务 + `weather.json` + `Weather.tsx`；Open-Meteo 主源、wttr.in 备用、30 分钟缓存、1/5/15/60 分钟退避、控制台城市搜索与 CC BY 4.0 署名） | Rust 网络命令、`Weather.tsx`、`widgets.rs` 新 kind | 数据源与隐私说明确认（已确认：免密钥公共源 + 城市搜索） |
+| P1-4 | 信息卡 | 音频频谱卡片：WASAPI 环回采集、静音降级、可关闭；不录音、不落盘（已完成首版：Rust `spectrum` 模块 + `Spectrum.tsx`；默认渲染端点共享模式 LOOPBACK、50ms/约 20 fps、32 对数频段、Hann + 自研 radix-2 FFT、静音/无端点全零降级、引用计数按需启停；前端仅订阅挂载卡片时采集） | 新增 `src-tauri/src/spectrum/mod.rs`、`Spectrum.tsx`、`widgets.rs` 新 kind、Cargo `Win32_Media_Audio` feature | 性能与隐私评审通过（已确认：只输出频谱电平、按需采集、约 20 fps） |
 | P1-5 | 分组盒 | 临时浮起：全局热键 + 置顶副本窗口 + Esc 退回 | `RegisterHotKey`、置顶窗口、`IconBox` 复用 | 热键冲突与焦点方案确认 |
 | P1-6 | 分组盒 | 自动收纳：桌面新文件按盒类型自动入盒；原文件删除自动清理映射 | `fs_watch`、`groups.ts`、`containers.json` | 与「按类型整理」边界确认 |
 | P1-7 | Dock | 未读角标、每屏 Dock/信息条、窗口预览性能治理 | `runningWindowApps`、Dock 多实例 | 多屏实机验证 |
@@ -377,7 +377,7 @@ pub struct DockStore {
 - 播种逻辑必须等待 `hydrated=true`，避免远端配置到达前覆盖用户已有 Dock。
 - 后续多屏 `display_id` 与悬浮模式字段按 `serde(default)` 增量添加，不升级全局 schema。
 
-#### 顶部信息条（`settings.json` 增量或独立 `topbar.json`）
+#### 顶部信息条（独立 `topbar.json`，已落地。）
 
 ```rust
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -399,19 +399,22 @@ pub struct TopBarSettings {
 ```
 
 - 模块建议先做：时钟、媒体、CPU/内存、快捷入口；托盘、音量、输入法等系统模块后置。
+- 首版已实现：时钟、媒体（播放/暂停）、CPU/内存、快捷入口（打开控制台）；模块勾选与顺序可在控制台调整。
 - 默认关闭，避免首次启动改变用户桌面。
+- 写入路径与 `dock.json` 一致：Rust 单写者 → 原子写 → `lumina://topbar-changed` 广播；只读模式拒绝写入。
 
 ### 6.2 窗口与层级
 
 - `widgets-0` 继续承载桌面带内容：桌面图标、收纳箱、信息卡、桌面模式 Dock。
-- 新增 `chrome-0`（P1）承载需要浮于普通窗口之上的 UI：顶部信息条、悬浮模式 Dock。
+- 新增 `chrome-0`（P1）承载需要浮于普通窗口之上的 UI：顶部信息条、悬浮模式 Dock（已完成）。
+- 悬浮 Dock 与顶部信息条共用同一 chrome 窗口：二者都关闭时窗口隐藏，至少开启其一时窗口常驻；悬浮 Dock 跟随 chrome 窗口所在显示器（默认主屏，开启顶部信息条时为信息条所选屏幕）。
 - `chrome-0` 必须复用 `window_assembly` 的无边框、免激活、去 DWM 装饰逻辑；每个窗口使用独立 `userDataDir`，避免 WebView2 并发初始化失败。
 - z 序策略：`chrome-0` 默认置顶但免激活；全屏应用前台时隐藏；退出全屏后恢复。必须提供托盘/快捷键逃生入口。
 - 几何统一取 `display` 注册表的工作区与 DPI，禁止窗口内自行读主屏。
 
-### 6.3 逐窗命中区改造（P1 前置）
+### 6.3 逐窗命中区改造（P1 前置，已完成）
 
-现有 [hit_test.rs](../src-tauri/src/utils/hit_test.rs) 使用**全局单例** `REGIONS` 与 `HIT_LOCKED`。新增第二个浮层窗口后，两个窗口会互相覆盖命中区与拖动锁，导致点击穿透错乱。需要改为按窗口标识隔离：
+现有 [hit_test.rs](../src-tauri/src/utils/hit_test.rs) 已由**全局单例**改为按窗口 label 隔离：`REGIONS` 与 `HIT_LOCKS` 均以窗口 label 为键，`widgets-0` 与 `chrome-0` 的命中区和拖动锁互不覆盖。
 
 ```rust
 pub fn set_regions(label: &str, regions: Vec<HitRegion>);
@@ -420,10 +423,10 @@ pub fn set_hit_locked(label: &str, locked: bool);
 pub fn hit_locked(label: &str) -> bool;
 ```
 
-- 前端 `hitTestSetRegions` 增加 `label` 参数（`widgets-0` / `chrome-0`）。
+- 前端 `hitTestSetRegions` 已增加 `label` 参数（`widgets-0` / `chrome-0`）。
 - `WM_NCHITTEST` 子类化按窗口 label 查询自己的区域与锁。
 - 保留现有纯函数单测，新增「两窗口互不影响」用例。
-- 这是 P1 的硬前置，未完成前不要创建第二个全屏浮层。
+- 这是 P1 的硬前置，已完成；`chrome-0` 已按此机制接入。
 
 ### 6.4 事件与状态
 

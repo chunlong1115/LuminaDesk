@@ -9,6 +9,7 @@ export function createDefaultDock(): DockConfig {
     auto_hide: false,
     icon_size: 44,
     magnification: true,
+    floating: false,
   };
 }
 
@@ -39,6 +40,8 @@ export function parseLegacyDock(raw: string | null): DockConfig | null {
       icon_size?: unknown;
       iconSize?: unknown;
       magnification?: unknown;
+      floating?: unknown;
+      mode?: unknown;
     };
     const items = Array.isArray(p.items)
       ? p.items.filter((x): x is string => typeof x === "string" && x.trim() !== "")
@@ -56,6 +59,7 @@ export function parseLegacyDock(raw: string | null): DockConfig | null {
       auto_hide: p.autoHide === true || p.auto_hide === true,
       icon_size: normalizeDockIconSize(iconSizeRaw),
       magnification: p.magnification !== false,
+      floating: p.floating === true || p.mode === "floating",
     };
   } catch {
     return null;

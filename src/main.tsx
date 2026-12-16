@@ -5,9 +5,11 @@ import { DESKTOP_CONTEXTMENU_EVENT } from "./lib/hitRegions";
 import { isOverlayRole } from "./lib/windowRole";
 import { ControlPage } from "./windows/control/ControlPage";
 import { ContainerPage } from "./windows/container/ContainerPage";
+import { ChromePage } from "./windows/chrome/ChromePage";
 import { WidgetsPage } from "./windows/widgets/WidgetsPage";
 import { useAppearance } from "./stores/appearance";
 import { useDock } from "./stores/dock";
+import { useTopbar } from "./stores/topbar";
 
 /**
  * 角色分发：所有窗口共用同一入口，按 URL 参数加载各自页面
@@ -41,6 +43,8 @@ if (isOverlayRole(role)) {
 useAppearance.getState().hydrate();
 // Dock 配置由 Rust dock.json 水合；控制台与桌面浮层共用同一份镜像
 useDock.getState().hydrate();
+// 顶部信息条配置由 Rust topbar.json 水合；chrome 窗口与控制台共用同一份镜像
+useTopbar.getState().hydrate();
 
 function route(): React.ReactElement {
   switch (role) {
@@ -48,6 +52,8 @@ function route(): React.ReactElement {
       return <ContainerPage />;
     case "widgets":
       return <WidgetsPage />;
+    case "chrome":
+      return <ChromePage />;
     default:
       return <ControlPage />;
   }

@@ -36,6 +36,8 @@ interface DockState extends DockConfig {
   setAutoHide: (on: boolean) => void;
   setIconSize: (size: number) => void;
   setMagnification: (on: boolean) => void;
+  /** 悬浮模式：浮于普通窗口之上；false = 桌面带模式 */
+  setFloating: (on: boolean) => void;
   /** 把 path 移到 beforePath 之前（beforePath 为空则追加到末尾） */
   moveBefore: (path: string, beforePath: string | null) => void;
   /** 文件被移动/重命名后，把固定项里 from 及其子项改成 to */
@@ -74,6 +76,7 @@ function snapshot(s: DockConfig): DockConfig {
     auto_hide: s.auto_hide,
     icon_size: s.icon_size,
     magnification: s.magnification,
+    floating: s.floating,
   };
 }
 
@@ -194,6 +197,13 @@ export const useDock = create<DockState>((set, get) => ({
   setMagnification: (on) => {
     if (get().magnification === on) return;
     const next = { ...snapshot(get()), magnification: on };
+    set(next);
+    persist(set, next);
+  },
+
+  setFloating: (on) => {
+    if (get().floating === on) return;
+    const next = { ...snapshot(get()), floating: on };
     set(next);
     persist(set, next);
   },

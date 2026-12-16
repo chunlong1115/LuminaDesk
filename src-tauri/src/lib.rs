@@ -1,6 +1,7 @@
 //! LuminaDesk 主库：插件注册、托盘、窗口创建、桌面层接线、命令分发。
 
 mod autostart;
+mod chrome_window;
 mod commands;
 mod desktop_layer;
 mod desktop_menu;
@@ -12,6 +13,7 @@ mod media;
 mod persistence;
 mod session;
 mod shell_window;
+mod spectrum;
 mod stats;
 pub mod tray_menu;
 pub mod utils;
@@ -24,11 +26,12 @@ use tauri_plugin_opener::OpenerExt;
 /// 控制窗口：关闭即销毁（destroy，非 hide）——省内存（WebView2 视图不驻留）
 fn create_control_window(app: &AppHandle) -> tauri::Result<()> {
     if let Some(w) = app.get_webview_window("control") {
+        let _ = w.unminimize();
         w.show()?;
         w.set_focus()?;
         return Ok(());
     }
-    tauri::WebviewWindowBuilder::new(
+    let w = tauri::WebviewWindowBuilder::new(
         app,
         "control",
         tauri::WebviewUrl::App("index.html?role=control".into()),
@@ -36,9 +39,17 @@ fn create_control_window(app: &AppHandle) -> tauri::Result<()> {
     .title("LuminaDesk")
     .inner_size(960.0, 680.0)
     .min_inner_size(820.0, 560.0)
-    // 与容器窗口参数完全一致（共享 WebView2 环境约束——spike 0x8007139F 根因）
-    .additional_browser_args(desktop_layer::DESKTOP_LAYER_ARGS)
+    // 独立 userDataDir：控制台与浮层/桌面层窗口共用默认目录时，
+    // 上次强杀残留的 WebView2 会锁目录，导致控制台空白/白屏（硬约束：每窗独立目录）
+    .additional_browser_args(&desktop_layer::webview_args_for(app, "control"))
+    // 首帧前的底色用应用主背景，避免 WebView2 初始化期间整窗白屏闪烁
+    .background_color(tauri::webview::Color(11, 15, 23, 255))
     .build()?;
+    // 新建窗口不会主动抢占前台：从托盘/第二实例打开时可能被其它窗口盖住，
+    // 用户看到的是其它窗口（常被误判为控制台白屏），这里显式置前并聚焦。
+    let _ = w.unminimize();
+    let _ = w.show();
+    let _ = w.set_focus();
     Ok(())
 }
 
@@ -181,10 +192,18 @@ fn settings_patch(
     Ok(s)
 }
 
-/// 从桌面右键菜单打开控制台（已存在则聚焦）
+/// 从桌面右键菜单/浮层按钮打开控制台（已存在则聚焦）
 #[tauri::command]
-fn open_control(app: AppHandle) -> Result<(), String> {
-    create_control_window(&app).map_err(|e| e.to_string())
+async fn open_control(app: AppHandle) -> Result<(), String> {
+    // 异步命令跑在工作线程：WebView2 建窗必须投递到主线程，
+    // 否则只会建出裸窗口（控制台纯白/纯黑）且命令卡住不返回。
+    let handle = app.clone();
+    window_assembly::on_main_thread(&app, move || {
+        if let Err(e) = create_control_window(&handle) {
+            log::error!("open control failed: {e}");
+        }
+    });
+    Ok(())
 }
 
 #[tauri::command]
@@ -275,14 +294,23 @@ fn stats_subscribe(app: AppHandle, enabled: bool) -> usize {
 }
 
 #[tauri::command]
-fn hit_test_set_regions(regions: Vec<utils::hit_test::HitRegion>) {
-    utils::hit_test::set_regions(regions);
+fn hit_test_set_regions(app: AppHandle, label: String, regions: Vec<utils::hit_test::HitRegion>) {
+    utils::hit_test::set_regions(&label, regions.clone());
+    // chrome-0 是全屏置顶窗：必须同步裁剪窗口区域，否则透明区会吞掉系统点击
+    if label == chrome_window::CHROME_LABEL {
+        chrome_window::apply_click_region(&app, &regions);
+    }
 }
 
-/// 拖动/缩放命中锁：置位期间浮层整窗可点（指针越出组件矩形不中断拖动）
+/// 拖动/缩放命中锁：置位期间该浮层整窗可点（指针越出组件矩形不中断拖动）。
+/// label 区分 widgets-0 / chrome-0，两个浮层的锁互不影响。
 #[tauri::command]
-fn widgets_hit_lock(locked: bool) {
-    utils::hit_test::set_hit_locked(locked);
+fn widgets_hit_lock(app: AppHandle, label: String, locked: bool) {
+    utils::hit_test::set_hit_locked(&label, locked);
+    // 拖动期间取消 chrome-0 的区域裁剪，释放后按最新命中区恢复
+    if label == chrome_window::CHROME_LABEL {
+        chrome_window::set_click_region_unrestricted(&app, locked);
+    }
 }
 
 #[tauri::command]
@@ -426,6 +454,12 @@ pub fn run() {
             commands::activate_window,
             commands::dock_get,
             commands::dock_save,
+            commands::topbar_get,
+            commands::topbar_save,
+            commands::weather_get,
+            commands::weather_search_city,
+            commands::weather_set_location,
+            commands::weather_refresh,
             commands::widgets_list,
             commands::widgets_upsert,
             commands::widgets_remove,
@@ -439,10 +473,14 @@ pub fn run() {
             media::media_subscribe,
             media::media_play_pause,
             media::media_next,
-            media::media_previous
+            media::media_previous,
+            spectrum::spectrum_get,
+            spectrum::spectrum_subscribe
         ])
         .setup(|app| {
-            // 0. JobObject：主进程退出时自动杀死所有子进程（msedgewebview2 等）。
+            // 0. 记录主线程 id：异步命令里创建的 WebView2 窗口需要投递回主线程。
+            window_assembly::init_main_thread();
+            // 0.1 JobObject：主进程退出时自动杀死所有子进程（msedgewebview2 等）。
             //    防止前一次强杀/崩溃后 WebView2 子进程残留锁住 userDataDir，
             //    导致下次启动 create_container_window 报 0x800700AA。
             let _job = bind_job_object();
@@ -587,6 +625,13 @@ pub fn run() {
             if let Err(e) = widgets_layer::create(app.handle()) {
                 log::warn!("widgets layer startup failed: {e}");
             }
+
+            // 7.5 顶部信息条 / 悬浮 Dock（chrome-0）：默认关闭；开启时创建置顶免激活窗口。
+            //     全屏避让看门狗常驻空转，配置开启后即时接管显示/隐藏。
+            if let Err(e) = chrome_window::refresh(app.handle()) {
+                log::warn!("chrome window startup failed: {e}");
+            }
+            chrome_window::start_watchdog(app.handle().clone());
 
             // 8. 控制窗口改为纯托盘懒加载：桌面常驻部分不再额外常开一个 WebView2
             //    （托盘「打开控制台」按需创建，显著降低常驻内存）

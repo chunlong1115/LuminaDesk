@@ -496,10 +496,61 @@ pub(crate) fn ensure_desktop_group(store: &mut ContainerStore) -> bool {
     true
 }
 
-/// 新建分组的级联坐标（避免全部叠在一起）
-pub(crate) fn next_group_geometry(groups: &[GroupEntry]) -> (i32, i32) {
-    let n = groups.len() as i32;
-    (48 + (n % 6) * 32, 72 + (n % 6) * 32)
+/// 收纳箱之间 / 与视口边缘的最小间距（与前端 GROUP_GAP 对齐）
+const GROUP_GAP: i32 = 8;
+
+/// 新建分组默认尺寸（与前端 IconBox 默认值对齐）
+const NEW_GROUP_W: i32 = 320;
+const NEW_GROUP_H: i32 = 380;
+
+fn group_fits(groups: &[GroupEntry], x: i32, y: i32, vw: i32, vh: i32) -> bool {
+    if x < GROUP_GAP
+        || y < GROUP_GAP
+        || x + NEW_GROUP_W + GROUP_GAP > vw
+        || y + NEW_GROUP_H + GROUP_GAP > vh
+    {
+        return false;
+    }
+    groups.iter().all(|g| {
+        x + NEW_GROUP_W + GROUP_GAP <= g.x
+            || g.x + g.w + GROUP_GAP <= x
+            || y + NEW_GROUP_H + GROUP_GAP <= g.y
+            || g.y + g.h + GROUP_GAP <= y
+    })
+}
+
+/// 新建分组坐标：优先沿用级联坐标，被占用时按 16px 网格扫描最近空位，避免与已有分组重叠。
+pub(crate) fn next_group_geometry(groups: &[GroupEntry], viewport: (i32, i32)) -> (i32, i32) {
+    let (vw, vh) = viewport;
+    if groups.is_empty() {
+        return (48, 72);
+    }
+    let max_x = (vw - NEW_GROUP_W - GROUP_GAP).max(GROUP_GAP);
+    let max_y = (vh - NEW_GROUP_H - GROUP_GAP).max(GROUP_GAP);
+    // 从左上角开始找最近空位：紧凑贴边排列，避免错位摆放后把整列空间堵死
+    let pref_x = GROUP_GAP.min(max_x);
+    let pref_y = GROUP_GAP.min(max_y);
+    if group_fits(groups, pref_x, pref_y, vw, vh) {
+        return (pref_x, pref_y);
+    }
+    let mut best: Option<(i64, i32, i32)> = None;
+    let mut y = GROUP_GAP;
+    while y <= max_y {
+        let mut x = GROUP_GAP;
+        while x <= max_x {
+            if group_fits(groups, x, y, vw, vh) {
+                let dx = (x - pref_x) as i64;
+                let dy = (y - pref_y) as i64;
+                let dist = dx * dx + dy * dy;
+                if best.map_or(true, |(bd, _, _)| dist < bd) {
+                    best = Some((dist, x, y));
+                }
+            }
+            x += 16;
+        }
+        y += 16;
+    }
+    best.map_or((pref_x, pref_y), |(_, x, y)| (x, y))
 }
 
 /// 按 id 覆盖或追加
@@ -545,7 +596,14 @@ pub fn group_create(app: AppHandle, name: String) -> Result<Vec<GroupEntry>, Str
     with_config_write(|| {
         let mut store = load_store(&app);
         ensure_desktop_group(&mut store);
-        let (x, y) = next_group_geometry(&store.groups);
+        let viewport = crate::display::primary_display()
+            .map(|d| {
+                let (_, _, w, h) = d.logical_work_area();
+                (w.round() as i32, h.round() as i32)
+            })
+            .filter(|(w, h)| *w >= NEW_GROUP_W && *h >= NEW_GROUP_H)
+            .unwrap_or((1536, 816));
+        let (x, y) = next_group_geometry(&store.groups, viewport);
         let id = format!(
             "g{}",
             std::time::SystemTime::now()
@@ -1258,11 +1316,31 @@ mod tests {
     }
 
     #[test]
-    fn next_group_geometry_cascades() {
-        assert_eq!(next_group_geometry(&[]), (48, 72));
-        let list: Vec<_> = (0..7).map(|i| group(&format!("g{i}"), "G")).collect();
-        // 每 6 个循环一轮
-        assert_eq!(next_group_geometry(&list), next_group_geometry(&list[..1]));
+    fn next_group_geometry_avoids_overlap() {
+        let viewport = (1536, 816);
+        assert_eq!(next_group_geometry(&[], viewport), (48, 72));
+
+        let desktop = default_desktop_group();
+        let list = vec![desktop.clone()];
+        let (x, y) = next_group_geometry(&list, viewport);
+        assert!(group_fits(&list, x, y, viewport.0, viewport.1));
+        assert!((x, y) != (desktop.x, desktop.y));
+
+        // 连续新建多个分组时彼此不重叠
+        let mut many = vec![desktop];
+        for i in 0..4 {
+            let (nx, ny) = next_group_geometry(&many, viewport);
+            assert!(group_fits(&many, nx, ny, viewport.0, viewport.1));
+            many.push(GroupEntry {
+                id: format!("g{i}"),
+                name: "G".into(),
+                x: nx,
+                y: ny,
+                w: NEW_GROUP_W,
+                h: NEW_GROUP_H,
+                ..group("g0", "G")
+            });
+        }
     }
 
     fn temp_dir_path(name: &str) -> PathBuf {

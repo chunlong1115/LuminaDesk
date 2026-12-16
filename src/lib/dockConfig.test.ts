@@ -43,6 +43,7 @@ describe("parseLegacyDock", () => {
       auto_hide: true,
       icon_size: 44,
       magnification: true,
+      floating: false,
     });
   });
 

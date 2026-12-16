@@ -69,17 +69,15 @@ pub fn set_subscribed(app: AppHandle, enabled: bool) -> usize {
         }
         n
     } else {
+        // 读改写合并为一次原子操作并饱和递减（已为 0 时幂等保持 0，不会回绕）；
+        // prev 为退订前的计数，n 为退订后的计数。
         let prev = SUBSCRIBERS
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |c| {
-                if c > 0 {
-                    Some(c - 1)
-                } else {
-                    None
-                }
+                Some(c.saturating_sub(1))
             })
             .unwrap_or(0);
         let n = prev.saturating_sub(1);
-        if prev > 0 && n == 0 {
+        if prev == 1 {
             stop_sampler();
         }
         n

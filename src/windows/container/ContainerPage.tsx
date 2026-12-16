@@ -14,6 +14,7 @@ import {
   groupUpdate,
   onEvent,
   openControl,
+  widgetsList,
   widgetsUpsert,
   type ContainerItem,
   type GroupEntry,
@@ -21,7 +22,12 @@ import {
 } from "../../lib/ipc";
 import { diagTick, shouldEnableDiag } from "../../lib/diag";
 import { setHitLock } from "../../lib/hitLock";
-import { defaultWidgetSize, placeWidgetAt, WIDGET_TITLES } from "../../lib/widgetLayout";
+import {
+  defaultWidgetSize,
+  findFreeSpot,
+  widgetRects,
+  WIDGET_TITLES,
+} from "../../lib/widgetLayout";
 import { displayFileName, gridCellSize } from "../../lib/appearance";
 import { DESKTOP_CONTEXTMENU_EVENT } from "../../lib/hitRegions";
 import { placeMenu } from "../../lib/menuPlacement";
@@ -735,14 +741,20 @@ export function ContainerPage({ surface = "container" }: { surface?: "container"
   const doAddWidget = useCallback(
     async (kind: WidgetKind) => {
       if (!menu) return;
+      const existing = await widgetsList().catch(() => []);
+      if (kind === "clock" && existing.some((w) => w.kind === "clock")) {
+        clearMenu();
+        return;
+      }
       const size = defaultWidgetSize(kind);
-      const pos = placeWidgetAt(
-        menu.x + 16,
-        menu.y + 16,
+      // 以指针位置为优先落点，自动避开已有组件，避免新卡片覆盖旧卡片
+      const pos = findFreeSpot(
+        widgetRects(existing),
         size.w,
         size.h,
         window.innerWidth,
         window.innerHeight,
+        { x: menu.x + 16, y: menu.y + 16 },
       );
       clearMenu();
       try {

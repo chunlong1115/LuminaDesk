@@ -23,3 +23,22 @@ export function clampPosition(
     y: clampAxis(y, h, vh),
   };
 }
+
+/**
+ * 把盒子外框整体夹进视口：先把超出视口的尺寸收缩到视口，再收回坐标。
+ * 收纳箱的缩放手柄固定在右下角，尺寸/坐标超出视口时手柄会落到窗口外，
+ * 命中区收不到鼠标（表现为「这个箱子无法调整大小」），故需按实际视口自愈。
+ */
+export function clampBox(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  vw: number,
+  vh: number,
+): { x: number; y: number; w: number; h: number } {
+  const width = Math.min(Math.round(w), Math.max(0, Math.round(vw)));
+  const height = Math.min(Math.round(h), Math.max(0, Math.round(vh)));
+  const pos = clampPosition(x, y, width, height, vw, vh);
+  return { ...pos, w: width, h: height };
+}

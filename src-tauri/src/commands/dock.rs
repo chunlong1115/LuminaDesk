@@ -53,6 +53,9 @@ pub struct DockStore {
     /// 悬停磁吸放大
     #[serde(default = "default_magnification")]
     pub magnification: bool,
+    /// 悬浮模式：浮于普通窗口之上（chrome-0）；false = 桌面带模式
+    #[serde(default)]
+    pub floating: bool,
 }
 
 impl Default for DockStore {
@@ -65,6 +68,7 @@ impl Default for DockStore {
             auto_hide: false,
             icon_size: default_icon_size(),
             magnification: true,
+            floating: false,
         }
     }
 }
@@ -150,6 +154,14 @@ pub(crate) fn save_store_at(
 
 // ---- 命令 ----
 
+/// 读取 Dock 配置；文件不存在/损坏时返回默认值。
+pub fn load(app: &AppHandle) -> DockStore {
+    store_path(app)
+        .ok()
+        .and_then(|p| load_store_at(&p))
+        .unwrap_or_default()
+}
+
 /// 读取 Dock 配置；None 表示文件不存在或不可读。
 ///
 /// 前端据此决定是否导入旧 localStorage：只有远端为空时才迁移，
@@ -159,13 +171,21 @@ pub fn dock_get(app: AppHandle) -> Result<Option<DockStore>, String> {
     Ok(store_path(&app).ok().and_then(|p| load_store_at(&p)))
 }
 
-/// 全量保存 Dock 配置：校验归一 → 原子写入 → 广播。
+/// 全量保存 Dock 配置：校验归一 → 原子写入 → 应用窗口状态 → 广播。
 ///
 /// 配置只读模式下由 `with_config_write` 拒绝写入，前端负责回滚本地乐观状态。
 #[tauri::command]
-pub fn dock_save(app: AppHandle, config: DockStore) -> Result<DockStore, String> {
+pub async fn dock_save(app: AppHandle, config: DockStore) -> Result<DockStore, String> {
     let path = store_path(&app)?;
     let saved = with_config_write(|| save_store_at(&path, &config))?;
+    // 悬浮模式/启用状态变化会影响 chrome-0 的存续与显示。
+    // 建窗必须回主线程，否则会在主线程事件循环回调里等自己而卡死。
+    let handle = app.clone();
+    crate::window_assembly::on_main_thread(&app, move || {
+        if let Err(e) = crate::chrome_window::refresh(&handle) {
+            log::warn!("chrome window refresh failed: {e}");
+        }
+    });
     let _ = app.emit(DOCK_CHANGED, &saved);
     Ok(saved)
 }
@@ -198,6 +218,7 @@ mod tests {
         assert!(!s.auto_hide);
         assert_eq!(s.icon_size, 44);
         assert!(s.magnification);
+        assert!(!s.floating);
         assert_eq!(s.schema_version, CURRENT_SCHEMA_VERSION);
     }
 
@@ -210,6 +231,7 @@ mod tests {
         assert!(!s.auto_hide);
         assert_eq!(s.icon_size, 44);
         assert!(s.magnification);
+        assert!(!s.floating);
     }
 
     #[test]
@@ -278,6 +300,7 @@ mod tests {
                 initialized: true,
                 icon_size: 48,
                 magnification: false,
+                floating: true,
                 auto_hide: true,
                 enabled: false,
                 ..DockStore::default()
@@ -292,6 +315,7 @@ mod tests {
         assert!(loaded.auto_hide);
         assert_eq!(loaded.icon_size, 48);
         assert!(!loaded.magnification);
+        assert!(loaded.floating);
 
         fs::remove_dir_all(&dir).ok();
     }

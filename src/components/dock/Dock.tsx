@@ -44,12 +44,14 @@ export function Dock() {
   const autoHide = useDock((s) => s.auto_hide);
   const iconSize = useDock((s) => s.icon_size);
   const magnification = useDock((s) => s.magnification);
+  const floating = useDock((s) => s.floating);
   const dockHydrated = useDock((s) => s.hydrated);
   const seedOnce = useDock((s) => s.seedOnce);
   const removeItem = useDock((s) => s.remove);
   const prunePath = useDock((s) => s.prunePath);
   const setEnabled = useDock((s) => s.setEnabled);
   const setAutoHide = useDock((s) => s.setAutoHide);
+  const setFloating = useDock((s) => s.setFloating);
   const moveBefore = useDock((s) => s.moveBefore);
 
   const items = useGroups((s) => s.items);
@@ -373,7 +375,7 @@ export function Dock() {
     <>
       {autoHide && (
         <div
-          className={styles.hotZone}
+          className={`${styles.hotZone}${floating ? ` ${styles.hotZoneFloating}` : ""}`}
           data-hit-region=""
           onPointerEnter={() => {
             reveal();
@@ -383,7 +385,7 @@ export function Dock() {
         />
       )}
 
-      <div className={styles.wrap}>
+      <div className={`${styles.wrap}${floating ? ` ${styles.wrapFloating}` : ""}`}>
         <div
           className={`${styles.dock}${hidden ? ` ${styles.hidden}` : ""}`}
           data-hit-region=""
@@ -620,6 +622,16 @@ export function Dock() {
                 }}
               >
                 {autoHide ? "关闭自动隐藏" : "开启自动隐藏"}
+              </button>
+              <button
+                type="button"
+                className={styles.menuItem}
+                onClick={() => {
+                  setFloating(!floating);
+                  closeMenu();
+                }}
+              >
+                {floating ? "切换为桌面带模式" : "切换为悬浮模式"}
               </button>
               <button
                 type="button"

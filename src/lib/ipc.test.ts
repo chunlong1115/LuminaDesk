@@ -48,8 +48,11 @@ describe("ipc 封装", () => {
       { x: 1200, y: 28, w: 200, h: 50 },
       { x: 0, y: -10, w: 30, h: 30 },
     ];
-    await hitTestSetRegions(regions);
-    expect(invokeMock).toHaveBeenCalledWith("hit_test_set_regions", { regions });
+    await hitTestSetRegions("widgets-0", regions);
+    expect(invokeMock).toHaveBeenCalledWith("hit_test_set_regions", {
+      label: "widgets-0",
+      regions,
+    });
   });
 
   it("widgetsSetActive 激活/失活映射", async () => {
@@ -60,12 +63,18 @@ describe("ipc 封装", () => {
     expect(invokeMock).toHaveBeenNthCalledWith(2, "widgets_set_active", { active: false });
   });
 
-  it("widgetsHitLock 拖动命中锁映射", async () => {
+  it("widgetsHitLock 拖动命中锁映射（按窗口 label）", async () => {
     invokeMock.mockResolvedValue(undefined);
-    await widgetsHitLock(true);
-    await widgetsHitLock(false);
-    expect(invokeMock).toHaveBeenNthCalledWith(1, "widgets_hit_lock", { locked: true });
-    expect(invokeMock).toHaveBeenNthCalledWith(2, "widgets_hit_lock", { locked: false });
+    await widgetsHitLock("widgets-0", true);
+    await widgetsHitLock("widgets-0", false);
+    expect(invokeMock).toHaveBeenNthCalledWith(1, "widgets_hit_lock", {
+      label: "widgets-0",
+      locked: true,
+    });
+    expect(invokeMock).toHaveBeenNthCalledWith(2, "widgets_hit_lock", {
+      label: "widgets-0",
+      locked: false,
+    });
   });
 
   it("widgets 三命令映射（list/upsert/remove）", async () => {

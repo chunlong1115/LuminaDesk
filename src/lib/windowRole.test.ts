@@ -19,9 +19,10 @@ describe("isWidgetsRole", () => {
 });
 
 describe("isOverlayRole", () => {
-  it("container / widgets 为浮层窗口", () => {
+  it("container / widgets / chrome 为浮层窗口", () => {
     expect(isOverlayRole("container")).toBe(true);
     expect(isOverlayRole("widgets")).toBe(true);
+    expect(isOverlayRole("chrome")).toBe(true);
   });
 
   it("control / 空值为普通窗口", () => {

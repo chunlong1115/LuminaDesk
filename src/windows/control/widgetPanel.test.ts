@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { newWidgetId, nextWidgetPos, parsePos, WIDGET_KIND_LABELS } from "./widgetPanel";
 
 describe("WIDGET_KIND_LABELS 类型覆盖", () => {
-  it("六种组件齐备", () => {
+  it("七种组件齐备（独立频谱组件已移除）", () => {
     expect(Object.keys(WIDGET_KIND_LABELS).sort()).toEqual([
       "clock",
       "cpuMem",
@@ -10,6 +10,7 @@ describe("WIDGET_KIND_LABELS 类型覆盖", () => {
       "music",
       "notes",
       "todo",
+      "weather",
     ]);
   });
 });
@@ -19,7 +20,7 @@ describe("nextWidgetPos 新增位置", () => {
     expect(nextWidgetPos([])).toEqual({ x: 100, y: 100 });
   });
 
-  it("按数量阶梯偏移，每 6 个换行", () => {
+  it("避开已有组件，返回不重叠落点", () => {
     const list = Array.from({ length: 7 }, (_, i) => ({
       id: `w${i}`,
       kind: "clock" as const,
@@ -30,7 +31,18 @@ describe("nextWidgetPos 新增位置", () => {
       collapsed: false,
       locked: false,
     }));
-    expect(nextWidgetPos(list)).toEqual({ x: 160, y: 160 });
+    const pos = nextWidgetPos(list, { w: 280, h: 176 }, { vw: 1536, vh: 816 });
+    // 不能落在已有组件包围盒（含 8px 间距）内
+    const overlaps = list.some(
+      (w) =>
+        pos.x < w.x + w.w + 8 &&
+        w.x < pos.x + 280 + 8 &&
+        pos.y < w.y + w.h + 8 &&
+        w.y < pos.y + 176 + 8,
+    );
+    expect(overlaps).toBe(false);
+    expect(pos.x).toBeGreaterThanOrEqual(8);
+    expect(pos.y).toBeGreaterThanOrEqual(8);
   });
 });
 

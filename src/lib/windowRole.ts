@@ -19,5 +19,5 @@ export function setActiveIfWidgets(search: string, active: boolean): void {
  * 控制台是普通文档窗口，必须保留文档滚动，否则下方内容被裁掉且没有滚动条。
  */
 export function isOverlayRole(role: string | null): boolean {
-  return role === "container" || role === "widgets";
+  return role === "container" || role === "widgets" || role === "chrome";
 }

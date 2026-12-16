@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { mediaNext, mediaPlayPause, mediaPrevious } from "../../lib/ipc";
 import { formatTrackTime, progressAt, progressRatio } from "../../lib/media";
 import { useMedia } from "../../stores/media";
+import { SpectrumBars } from "./Spectrum";
 import styles from "./widgets.module.css";
 
 /** 进度外推刷新间隔（毫秒） */
@@ -66,6 +67,7 @@ export function Music() {
         <NoteIcon size={26} />
         <span>未在播放</span>
         <em>打开任意播放器后自动显示</em>
+        <SpectrumBars compact />
       </div>
     );
   }
@@ -109,6 +111,7 @@ export function Music() {
           </div>
         </div>
       </div>
+      <SpectrumBars compact />
       <div className={styles.musicControls}>
         <button
           type="button"

@@ -12,6 +12,12 @@
   pointer-events: none;
 }
 
+/* 悬浮模式（chrome-0）：窗口已扣除任务栏，贴近工作区底边 */
+.wrapFloating {
+  bottom: 12px;
+  z-index: 20;
+}
+
 /* 命中区：包含图标放大所需的上方空间（透明） */
 .dock {
   padding-top: 30px;
@@ -50,6 +56,12 @@
 
 .hotZone:hover {
   opacity: 1;
+}
+
+/* 悬浮模式：热区贴工作区底边（chrome-0 已扣除任务栏） */
+.hotZoneFloating {
+  bottom: 4px;
+  z-index: 19;
 }
 
 .bar {

@@ -1,0 +1,138 @@
+/* 顶部信息条：浮于普通窗口之上的暗色玻璃条（免激活，点击不抢焦点） */
+
+.bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: linear-gradient(180deg, rgba(27, 30, 38, 0.9), rgba(14, 16, 21, 0.94));
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.34),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.1);
+  color: #eef2f8;
+  font-family: var(--ld-font-sans);
+  font-size: var(--ld-text-sm);
+  user-select: none;
+  overflow: hidden;
+  contain: layout paint style;
+}
+
+.top {
+  top: 0;
+  border-top: none;
+  border-radius: 0 0 var(--ld-radius-lg) var(--ld-radius-lg);
+}
+
+.bottom {
+  bottom: 0;
+  border-bottom: none;
+  border-radius: var(--ld-radius-lg) var(--ld-radius-lg) 0 0;
+}
+
+.divider {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 16px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* ---- 时钟 ---- */
+
+.clock {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.clockTime {
+  font-size: var(--ld-text-lg);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.clockDate {
+  color: rgba(233, 238, 251, 0.6);
+  font-size: var(--ld-text-xs);
+}
+
+/* ---- 媒体 ---- */
+
+.media {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mediaBtn,
+.quickBtn {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--ld-radius-pill);
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  cursor: pointer;
+  transition:
+    background var(--ld-motion-fast) ease,
+    border-color var(--ld-motion-fast) ease;
+}
+
+.mediaBtn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+}
+
+.quickBtn {
+  height: 24px;
+  padding: 0 12px;
+  font-size: var(--ld-text-xs);
+}
+
+.mediaBtn:hover,
+.quickBtn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.mediaText {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: rgba(233, 238, 251, 0.9);
+}
+
+.mediaText em {
+  font-style: normal;
+  color: rgba(233, 238, 251, 0.55);
+}
+
+/* ---- 性能 ---- */
+
+.stats {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  color: rgba(233, 238, 251, 0.72);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--ld-text-xs);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mediaBtn,
+  .quickBtn {
+    transition: none;
+  }
+}

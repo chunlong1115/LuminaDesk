@@ -18,6 +18,7 @@ function reset(items: string[]) {
     auto_hide: false,
     icon_size: 44,
     magnification: true,
+    floating: false,
     hydrated: true,
   });
 }
@@ -42,6 +43,19 @@ describe("useDock.remapPath", () => {
     const before = useDock.getState().items;
     useDock.getState().remapPath("C:\\y", "C:\\z");
     expect(useDock.getState().items).toBe(before);
+  });
+});
+
+describe("useDock.setFloating", () => {
+  beforeEach(() => reset([]));
+
+  it("切换悬浮模式并落盘；重复设置同一值不改动", () => {
+    expect(useDock.getState().floating).toBe(false);
+    useDock.getState().setFloating(true);
+    expect(useDock.getState().floating).toBe(true);
+    const before = useDock.getState().floating;
+    useDock.getState().setFloating(true);
+    expect(useDock.getState().floating).toBe(before);
   });
 });
 

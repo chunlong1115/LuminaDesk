@@ -12,6 +12,7 @@ import {
   widgetsUpsert,
   type DesktopQuickHidePayload,
   type HitRegion,
+  WIDGETS_WINDOW_LABEL,
 } from "../../lib/ipc";
 import { isHitLocked, onHitLockChange } from "../../lib/hitLock";
 import {
@@ -19,8 +20,10 @@ import {
   regionsFromRects,
   sameRegions,
 } from "../../lib/hitRegions";
-import { widgetOuterSize } from "../../lib/widgetLayout";
+import { resolveWidgetOverlaps, widgetOuterSize } from "../../lib/widgetLayout";
+import { groupRects } from "../../lib/groupLayout";
 import { useDesktopHidden } from "../../stores/desktopHidden";
+import { useDock } from "../../stores/dock";
 import { useGlass } from "../../stores/glass";
 import { useGroups } from "../../stores/groups";
 import { useNotes } from "../../stores/notes";
@@ -59,7 +62,7 @@ export function WidgetsPage() {
       const regions = regionsFromRects(rects, window.devicePixelRatio);
       if (lastRegions !== null && sameRegions(lastRegions, regions)) return;
       lastRegions = regions;
-      void hitTestSetRegions(regions);
+      void hitTestSetRegions(WIDGETS_WINDOW_LABEL, regions);
     };
 
     const schedule = () => {
@@ -101,7 +104,9 @@ export function WidgetsPage() {
   const widgets = useWidgets((s) => s.widgets);
   const notes = useNotes((s) => s.notes);
   const takeoverEnabled = useGroups((s) => s.enabled);
+  const groups = useGroups((s) => s.groups);
   const desktopHidden = useDesktopHidden((s) => s.hidden);
+  const dockFloating = useDock((s) => s.floating);
   const clamped = useRef(new Set<string>());
 
   // 双击桌面空白处（鼠标钩子事件）切换隐藏/显示：
@@ -127,14 +132,23 @@ export function WidgetsPage() {
     const vh = window.innerHeight;
     if (vw <= 0 || vh <= 0) return;
 
-    for (const w of widgets) {
-      if (w.kind === "notes" || clamped.current.has(w.id)) continue;
+    // 先夹取进视口，再消除历史布局重叠（锁定组件保持原位）
+    const clampedList = widgets.map((w) => {
+      if (w.kind === "notes" || clamped.current.has(w.id)) return w;
       const outer = widgetOuterSize(w.kind, w.w, w.h, w.collapsed);
       const p = clampPosition(w.x, w.y, outer.w, outer.h, vw, vh);
-      if (p.x === w.x && p.y === w.y) continue;
+      return p.x === w.x && p.y === w.y ? w : { ...w, ...p };
+    });
+    const resolved = resolveWidgetOverlaps(clampedList, vw, vh, groupRects(groups));
+
+    for (const w of resolved) {
+      if (w.kind === "notes" || clamped.current.has(w.id)) continue;
+      const orig = widgets.find((o) => o.id === w.id);
+      if (!orig) continue;
+      if (orig.x === w.x && orig.y === w.y && orig.w === w.w && orig.h === w.h) continue;
       clamped.current.add(w.id);
-      logClamp(w.id, w, p);
-      void widgetsUpsert({ ...w, ...p }).catch((e) => {
+      logClamp(w.id, orig, w);
+      void widgetsUpsert(w).catch((e) => {
         console.error("widget clamp persist failed", e);
       });
     }
@@ -147,7 +161,7 @@ export function WidgetsPage() {
       logClamp(n.id, n, p);
       useNotes.getState().update(n.id, p);
     }
-  }, [widgets, notes]);
+  }, [widgets, notes, groups]);
 
   return (
     <div style={{ background: "transparent" }}>
@@ -186,7 +200,8 @@ export function WidgetsPage() {
         </button>
       )}
 
-      <Dock />
+      {/* 悬浮模式下 Dock 由 chrome-0 渲染，桌面带不再重复渲染 */}
+      {!dockFloating && <Dock />}
       {/* 顶部灵动岛：有媒体会话时显示，桌面内容隐藏时同步隐藏（避免遮挡恢复入口） */}
       <DynamicIsland />
     </div>

@@ -9,13 +9,42 @@
 //! Win32 交互路径不做单测（与 host/attach 同约定），纯函数有单测。
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, DefWindowProcW, GetWindowLongPtrW, SetWindowLongPtrW, GWLP_WNDPROC, GWL_STYLE,
     WNDPROC, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
 };
+
+/// 主线程 id（setup 最早期记录）。
+/// WebView2 窗口只能在主线程创建：同步命令本身跑在主线程，在事件循环回调里
+/// 直接 build 会等自己 → 表现为只建出裸窗口（白屏/黑屏）且命令永不返回。
+static MAIN_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+
+/// 记录主线程（须在 setup 最早期调用一次）。
+pub fn init_main_thread() {
+    unsafe { MAIN_THREAD_ID.store(GetCurrentThreadId(), Ordering::Relaxed) };
+}
+
+/// 当前是否在主线程；未记录时按主线程处理，避免初始化前误投递。
+pub fn is_main_thread() -> bool {
+    let id = MAIN_THREAD_ID.load(Ordering::Relaxed);
+    id == 0 || unsafe { GetCurrentThreadId() == id }
+}
+
+/// 保证闭包在主线程执行（已在主线程则直接执行）。
+pub fn on_main_thread(app: &tauri::AppHandle, f: impl FnOnce() + Send + 'static) {
+    if is_main_thread() {
+        f();
+        return;
+    }
+    if let Err(e) = app.run_on_main_thread(f) {
+        log::error!("run on main thread failed: {e}");
+    }
+}
 
 /// 已子类化窗口的原窗口过程（key = hwnd）。
 /// HashMap::new 非 const → OnceLock 惰性初始化

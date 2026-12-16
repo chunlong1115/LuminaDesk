@@ -1,4 +1,5 @@
 import type { WidgetConfig, WidgetKind } from "../../lib/ipc";
+import { findFreeSpot, widgetRects } from "../../lib/widgetLayout";
 
 /** 组件类型中文名（管理面板展示） */
 export const WIDGET_KIND_LABELS: Record<WidgetKind, string> = {
@@ -8,12 +9,23 @@ export const WIDGET_KIND_LABELS: Record<WidgetKind, string> = {
   notes: "便签",
   todo: "待办",
   music: "音乐",
+  weather: "天气",
 };
 
-/** 新增组件默认位置：按现有数量阶梯偏移，避免与现有组件完全重叠 */
-export function nextWidgetPos(existing: WidgetConfig[]): { x: number; y: number } {
-  const n = existing.length;
-  return { x: 100 + (n % 6) * 60, y: 100 + Math.floor(n / 6) * 60 };
+/** 新增组件位置：在视口内寻找不与现有组件重叠的空位（优先左上角） */
+export function nextWidgetPos(
+  existing: WidgetConfig[],
+  size: { w: number; h: number } = { w: 280, h: 176 },
+  viewport: { vw: number; vh: number } = { vw: 1536, vh: 816 },
+): { x: number; y: number } {
+  return findFreeSpot(
+    widgetRects(existing),
+    size.w,
+    size.h,
+    viewport.vw,
+    viewport.vh,
+    { x: 100, y: 100 },
+  );
 }
 
 let nextId = 0;

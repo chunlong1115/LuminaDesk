@@ -53,6 +53,91 @@ export interface DockConfig {
   icon_size: number;
   /** 悬停磁吸放大 */
   magnification: boolean;
+  /** 悬浮模式：浮于普通窗口之上（chrome-0）；false = 桌面带模式 */
+  floating: boolean;
+}
+
+/** 顶部信息条配置（与 Rust commands::topbar::TopBarSettings 字段对齐） */
+export interface TopBarConfig {
+  schema_version?: number;
+  enabled: boolean;
+  /** top / bottom */
+  position: string;
+  /** 目标显示器（primary 或 display 注册表 id） */
+  display_id: string;
+  /** 信息条高度（逻辑像素） */
+  height: number;
+  /** 模块顺序：clock / media / stats / quick */
+  modules: string[];
+  /** 全屏应用前台时自动隐藏 */
+  auto_hide_fullscreen: boolean;
+}
+
+/** 天气位置（与 Rust commands::weather::WeatherLocation 对齐；只存本地） */
+export interface WeatherLocation {
+  name: string;
+  latitude: number;
+  longitude: number;
+  country?: string;
+  admin1?: string;
+  timezone?: string;
+}
+
+/** 当前天气（WMO 天气代码；备用源描述可能非空） */
+export interface WeatherCurrent {
+  temp_c: number;
+  code: number;
+  is_day: boolean;
+  humidity: number;
+  wind_kph: number;
+  high_c: number;
+  low_c: number;
+  description?: string;
+}
+
+export interface WeatherDay {
+  /** YYYY-MM-DD */
+  date: string;
+  code: number;
+  high_c: number;
+  low_c: number;
+  precip_prob: number;
+}
+
+/** 天气缓存（v1；30 分钟有效期） */
+export interface WeatherCache {
+  fetched_at: number;
+  expires_at: number;
+  source: string;
+  current: WeatherCurrent;
+  daily: WeatherDay[];
+}
+
+/** 天气快照（与 Rust commands::weather::WeatherSnapshot 对齐） */
+export interface WeatherSnapshot {
+  location: WeatherLocation | null;
+  cache: WeatherCache | null;
+  failure_count: number;
+  next_retry_at: number;
+  /** 缓存已过期（展示离线缓存时标注更新时间） */
+  stale: boolean;
+}
+
+export interface WeatherRefreshResult {
+  snapshot: WeatherSnapshot;
+  refreshed: boolean;
+  error: string | null;
+}
+
+/** 地理编码候选城市 */
+export interface CityHit {
+  id: number;
+  name: string;
+  country: string;
+  admin1: string;
+  latitude: number;
+  longitude: number;
+  timezone: string;
 }
 
 export interface StatsSample {
@@ -69,7 +154,18 @@ export interface HitRegion {
   h: number;
 }
 
-export type WidgetKind = "clock" | "date" | "notes" | "todo" | "cpuMem" | "music";
+/** 浮层窗口 label：命中区/拖动锁按 label 在 Rust 侧隔离 */
+export const WIDGETS_WINDOW_LABEL = "widgets-0";
+export const CHROME_WINDOW_LABEL = "chrome-0";
+
+export type WidgetKind =
+  | "clock"
+  | "date"
+  | "notes"
+  | "todo"
+  | "cpuMem"
+  | "music"
+  | "weather";
 
 /** 单卡外观覆盖（与 Rust commands::widgets::WidgetStyle 对齐；空字段 = 跟随全局） */
 export interface WidgetStyle {
@@ -302,9 +398,12 @@ export async function statsSubscribe(enabled: boolean): Promise<number> {
   return invoke("stats_subscribe", { enabled });
 }
 
-/** 浮层：上报最新可点击区（整体替换，物理像素） */
-export async function hitTestSetRegions(regions: HitRegion[]): Promise<void> {
-  return invoke("hit_test_set_regions", { regions });
+/** 浮层：上报最新可点击区（整体替换，物理像素；label 区分浮层窗口） */
+export async function hitTestSetRegions(
+  label: string,
+  regions: HitRegion[],
+): Promise<void> {
+  return invoke("hit_test_set_regions", { label, regions });
 }
 
 /** 浮层：便签/待办输入激活切换（摘/挂 WS_EX_NOACTIVATE + 抢键盘焦点） */
@@ -312,9 +411,9 @@ export async function widgetsSetActive(active: boolean): Promise<void> {
   return invoke("widgets_set_active", { active });
 }
 
-/** 浮层：拖动/缩放命中锁（置位期间整窗可点，指针越出组件矩形不中断拖动） */
-export async function widgetsHitLock(locked: boolean): Promise<void> {
-  return invoke("widgets_hit_lock", { locked });
+/** 浮层：拖动/缩放命中锁（置位期间该窗口整窗可点，指针越出组件矩形不中断拖动） */
+export async function widgetsHitLock(label: string, locked: boolean): Promise<void> {
+  return invoke("widgets_hit_lock", { label, locked });
 }
 
 // ---- 组件配置（widgets.json） ----
@@ -352,6 +451,28 @@ export async function mediaNext(): Promise<void> {
 
 export async function mediaPrevious(): Promise<void> {
   return invoke("media_previous");
+}
+
+// ---- 音频频谱（WASAPI 环回；只输出能量电平，不录音/不落盘） ----
+
+export interface SpectrumSnapshot {
+  /** 是否成功连接默认输出端点 */
+  has_source: boolean;
+  /** 当前是否无可闻输出（静音/暂停/无数据） */
+  silent: boolean;
+  /** 频段数（= levels.length） */
+  bands: number;
+  /** 各频段电平 0..1（低频 → 高频） */
+  levels: number[];
+}
+
+export async function spectrumGet(): Promise<SpectrumSnapshot> {
+  return invoke("spectrum_get");
+}
+
+/** 订阅引用计数（>0 时 Rust 侧采集线程存活；按需采集） */
+export async function spectrumSubscribe(enabled: boolean): Promise<number> {
+  return invoke("spectrum_subscribe", { enabled });
 }
 
 // ---- 便签 CRUD ----
@@ -537,6 +658,41 @@ export async function dockSave(config: DockConfig): Promise<DockConfig> {
   return invoke("dock_save", { config });
 }
 
+// ---- 顶部信息条配置（topbar.json） ----
+
+export async function topbarGet(): Promise<TopBarConfig> {
+  return invoke("topbar_get");
+}
+
+/** 全量保存顶部信息条配置：Rust 校验归一、原子写入、应用窗口并广播 */
+export async function topbarSave(config: TopBarConfig): Promise<TopBarConfig> {
+  return invoke("topbar_save", { config });
+}
+
+// ---- 天气（weather.json；Open-Meteo 主源 + wttr.in 备用） ----
+
+/** 读取天气快照（不发起网络请求） */
+export async function weatherGet(): Promise<WeatherSnapshot> {
+  return invoke("weather_get");
+}
+
+/** 城市搜索（Open-Meteo 地理编码，免密钥） */
+export async function weatherSearchCity(query: string): Promise<CityHit[]> {
+  return invoke("weather_search_city", { query });
+}
+
+/** 保存城市：清空旧缓存并重置退避 */
+export async function weatherSetLocation(
+  location: WeatherLocation,
+): Promise<WeatherSnapshot> {
+  return invoke("weather_set_location", { location });
+}
+
+/** 刷新天气：force=false 命中缓存/退避期直接返回；force=true 手动立即重试 */
+export async function weatherRefresh(force = false): Promise<WeatherRefreshResult> {
+  return invoke("weather_refresh", { force });
+}
+
 // ---- 事件 ----
 
 export const EVENTS = {
@@ -549,7 +705,10 @@ export const EVENTS = {
   desktopIconsChanged: "lumina://desktop-icons-changed",
   widgetsChanged: "lumina://widgets-changed",
   dockChanged: "lumina://dock-changed",
+  topbarChanged: "lumina://topbar-changed",
+  weatherChanged: "lumina://weather-changed",
   mediaChanged: "lumina://media-changed",
+  spectrumChanged: "lumina://spectrum-changed",
   settingsChanged: "lumina://settings-changed",
   glassChanged: "lumina://glass-changed",
   reattachLimit: "lumina://reattach-limit",

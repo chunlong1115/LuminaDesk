@@ -14,3 +14,5 @@ pub const SETTINGS_CHANGED: &str = "lumina://settings-changed";
 pub const DISPLAY_CHANGED: &str = "lumina://display-changed";
 /// 共享壁纸纹理变更（payload 为 glass::GlassTexture；前端按代次丢弃旧纹理）
 pub const GLASS_CHANGED: &str = "lumina://glass-changed";
+/// 音频频谱快照（WASAPI 环回；仅能量电平，约 20Hz）
+pub const SPECTRUM_CHANGED: &str = "lumina://spectrum-changed";

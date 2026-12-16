@@ -28,7 +28,8 @@
   touch-action: none;
   transition:
     border-color 0.18s ease,
-    box-shadow 0.18s ease;
+    box-shadow 0.18s ease,
+    transform 0.18s ease;
   /* 限制样式/布局/绘制的重算范围：拖动或数据刷新只影响本卡片 */
   contain: layout paint style;
 }
@@ -63,6 +64,10 @@
 
 .box[data-kind="music"] {
   --accent: 244, 114, 182;
+}
+
+.box[data-kind="weather"] {
+  --accent: 56, 189, 248;
 }
 
 .box:hover {

@@ -6,10 +6,13 @@ import { resolveIconDrop, type IconDragState, type IconDropTarget } from "../../
 import { setHitLock } from "../../lib/hitLock";
 import { gridDropIndex } from "../../lib/iconOrder";
 import { snapMove } from "../../lib/snap";
+import { boxObstacles, GROUP_GAP } from "../../lib/groupLayout";
+import { limitResizeToFree, separateMove } from "../../lib/widgetLayout";
 import { setActiveIfWidgets } from "../../lib/windowRole";
 import { useAppearance } from "../../stores/appearance";
 import { DESKTOP_GROUP_ID, useGroups } from "../../stores/groups";
 import { useGroupRename } from "../../stores/renameGroup";
+import { useWidgets } from "../../stores/widgets";
 import { GlassSurface } from "../glass/GlassSurface";
 import styles from "./IconBox.module.css";
 
@@ -117,7 +120,6 @@ export function IconBox({
   const moveItem = useGroups((s) => s.moveItem);
   const reorderItem = useGroups((s) => s.reorderItem);
   const openItem = useGroups((s) => s.openItem);
-  const groups = useGroups((s) => s.groups);
   const icons = useGroups((s) => s.icons);
   const hideExtension = useAppearance((s) => s.settings?.hide_extension ?? false);
 
@@ -295,17 +297,32 @@ export function IconBox({
 
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    const others = boxObstacles(
+      useGroups.getState().groups,
+      useWidgets.getState().widgets,
+      group.id,
+    );
     let next: Frame;
     if (d.mode === "move") {
-      const others = groups
-        .filter((g) => g.id !== group.id)
-        .map((g) => ({ x: g.x, y: g.y, w: g.w, h: g.h }));
       const p = snapMove({ x: d.x + dx, y: d.y + dy, w: d.w, h: d.h }, others, vw, vh);
-      next = { x: p.x, y: p.y, w: d.w, h: d.h };
+      const prev = latestRef.current ?? { x: d.x, y: d.y, w: group.w, h: group.h };
+      // 碰撞占用完整盒高（卷起态也不与其它盒/组件重叠，展开后同样安全）
+      const pos = separateMove(
+        { x: p.x, y: p.y, w: d.w, h: rolled ? group.h : d.h },
+        { x: prev.x, y: prev.y },
+        others,
+      );
+      next = { x: pos.x, y: pos.y, w: d.w, h: d.h };
     } else {
       const w = clampNum(Math.round(d.w + dx), MIN_W, Math.max(MIN_W, vw - d.x));
       const h = clampNum(Math.round(d.h + dy), MIN_H, Math.max(MIN_H, vh - d.y));
-      next = { x: d.x, y: d.y, w, h };
+      const lim = limitResizeToFree(d.x, d.y, w, h, others, GROUP_GAP);
+      next = {
+        x: d.x,
+        y: d.y,
+        w: lim.w < MIN_W ? d.w : lim.w,
+        h: lim.h < MIN_H ? d.h : lim.h,
+      };
     }
     latestRef.current = next;
     scheduleBoxPaint();

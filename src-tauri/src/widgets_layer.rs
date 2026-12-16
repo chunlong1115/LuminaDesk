@@ -1,6 +1,6 @@
 //! 「浮于图标之上」小组件层窗口（widgets-0）：独立顶层透明窗口，位于桌面图标层之上、
 //! 普通窗口之下（HWND_BOTTOM）；WM_NCHITTEST 非组件区返回 HTTRANSPARENT 点击穿透
-//! （命中判定与共享区域在 utils::hit_test），组件区正常接收鼠标事件。
+//! （命中判定在 utils::hit_test，按窗口 label 隔离），组件区正常接收鼠标事件。
 //! 便签/待办输入时 SetForegroundWindow 抢键盘焦点后立即置底收回桌面带：物理键盘只
 //! 路由到前台线程的焦点窗口，必须激活；但 z 序与激活态正交——窗口保持前台/焦点继续
 //! 收键，同时待在桌面带，透明区点击穿透到其上方的桌面窗口，输入期间桌面依然可点。
@@ -392,13 +392,14 @@ unsafe extern "system" fn wnd_proc(
         // client=outer=屏幕矩形。容器窗口复用同一归零策略（见 window_assembly）
         return LRESULT(0);
     } else if msg == WM_NCHITTEST {
-        // 拖动/缩放期间整窗可点：否则指针越出组件矩形即透传，拖动中断
-        if !hit_test::hit_locked() {
+        // 拖动/缩放期间整窗可点：否则指针越出组件矩形即透传，拖动中断。
+        // 命中区/锁按窗口 label 隔离，chrome-0 的布局不会覆盖本窗口。
+        if !hit_test::hit_locked(WIDGETS_LABEL) {
             // lparam = 屏幕坐标（有符号分量）→ 转客户区坐标 → 命中判定
             let (sx, sy) = hit_test::unpack_lparam(lparam.0);
             let mut pt = POINT { x: sx, y: sy };
             if unsafe { ScreenToClient(hwnd, &mut pt) }.as_bool() {
-                let regions = hit_test::regions_snapshot();
+                let regions = hit_test::regions_snapshot(WIDGETS_LABEL);
                 if !hit_test::hit_at(&regions, pt.x, pt.y) {
                     return LRESULT(HTTRANSPARENT as isize); // 非组件区 → 透传给下层
                 }

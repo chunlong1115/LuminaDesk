@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { widgetsHitLock, type WidgetConfig, type WidgetKind } from "../../lib/ipc";
+import {
+  WIDGETS_WINDOW_LABEL,
+  widgetsHitLock,
+  type WidgetConfig,
+  type WidgetKind,
+} from "../../lib/ipc";
 import { snapMove, snapTargets } from "../../lib/snap";
+import { groupRects } from "../../lib/groupLayout";
+import { useGroups } from "../../stores/groups";
 import {
   CAPSULE_H,
   MIN_BOX_H,
@@ -8,6 +15,11 @@ import {
   WIDGET_TITLES,
   capsuleWidth,
   clampWidgetSize,
+  findFreeSpot,
+  limitResizeToFree,
+  rectsOverlap,
+  separateMove,
+  widgetOuterSize,
 } from "../../lib/widgetLayout";
 import { useWidgets } from "../../stores/widgets";
 import { widgetMaterial, widgetStyleVars } from "../../lib/widgetStyle";
@@ -87,6 +99,14 @@ function KindIcon({ kind }: { kind: WidgetKind }) {
           <circle cx="10.2" cy="10.8" r="1.7" />
         </svg>
       );
+    case "weather":
+      return (
+        <svg {...p}>
+          <circle cx="6.4" cy="6.2" r="2.2" />
+          <path d="M6.4 1.8v1.2M2 6.2h1.2M9.6 6.2h1.2M3.3 3.1l.9.9" />
+          <path d="M5.4 12.6h6a2.4 2.4 0 0 0 .2-4.8 3.4 3.4 0 0 0-6.5.5 2.5 2.5 0 0 0 .3 4.3z" />
+        </svg>
+      );
   }
 }
 
@@ -125,6 +145,34 @@ export function WidgetBox({
     if (dragRef.current) return;
     setFrame(null);
     latestRef.current = null;
+    if (config.collapsed) {
+      // 展开后会变大：若原位会遮住其它组件，迁移到最近空位再展开
+      const outer = widgetOuterSize(config.kind, config.w, config.h, false);
+      const others = [
+        ...snapTargets(useWidgets.getState().widgets, config.id),
+        ...groupRects(useGroups.getState().groups),
+      ];
+      if (
+        others.some((o) =>
+          rectsOverlap({ x: config.x, y: config.y, w: outer.w, h: outer.h }, o),
+        )
+      ) {
+        const pos = findFreeSpot(
+          others,
+          outer.w,
+          outer.h,
+          window.innerWidth,
+          window.innerHeight,
+          { x: config.x, y: config.y },
+        );
+        useWidgets.getState().update(config.id, {
+          collapsed: false,
+          x: pos.x,
+          y: pos.y,
+        });
+        return;
+      }
+    }
     useWidgets.getState().update(config.id, { collapsed: !config.collapsed });
   };
 
@@ -135,7 +183,7 @@ export function WidgetBox({
       dragRef.current = null;
       latestRef.current = null;
       setFrame(null);
-      void widgetsHitLock(false);
+      void widgetsHitLock(WIDGETS_WINDOW_LABEL, false);
     };
     window.addEventListener("blur", abort);
     return () => window.removeEventListener("blur", abort);
@@ -158,7 +206,7 @@ export function WidgetBox({
       moved: false,
     };
     latestRef.current = null;
-    void widgetsHitLock(true);
+    void widgetsHitLock(WIDGETS_WINDOW_LABEL, true);
   };
 
   const onMove = (e: React.PointerEvent) => {
@@ -172,23 +220,35 @@ export function WidgetBox({
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     let next: Frame;
+    const prev = latestRef.current ?? { x: d.x, y: d.y, w: d.w, h: d.h };
+    const others = [
+      ...snapTargets(useWidgets.getState().widgets, config.id),
+      ...groupRects(useGroups.getState().groups),
+    ];
     if (d.mode === "move") {
-      // DeskBox 式吸附：先贴屏幕边缘/其它组件边缘，否则落到 8px 网格
+      // DeskBox 式吸附：先贴屏幕边缘/其它组件边缘，否则落到 8px 网格；
+      // 再避开其它组件，禁止拖动覆盖（重叠时沿单轴滑动或停在上一合法位置）
       const p = snapMove(
         { x: d.x + dx, y: d.y + dy, w: outerW, h: outerH },
-        snapTargets(useWidgets.getState().widgets, config.id),
+        others,
         vw,
         vh,
       );
-      next = { x: p.x, y: p.y, w: d.w, h: d.h };
+      const pos = separateMove(
+        { x: p.x, y: p.y, w: outerW, h: outerH },
+        { x: prev.x, y: prev.y },
+        others,
+      );
+      next = { x: pos.x, y: pos.y, w: d.w, h: d.h };
     } else {
       const s = clampWidgetSize(d.w + dx, d.h + dy);
-      next = {
-        x: d.x,
-        y: d.y,
-        w: Math.min(s.w, Math.max(MIN_BOX_W, vw - d.x)),
-        h: Math.min(s.h, Math.max(MIN_BOX_H, vh - d.y)),
-      };
+      const w = Math.min(s.w, Math.max(MIN_BOX_W, vw - d.x));
+      const h = Math.min(s.h, Math.max(MIN_BOX_H, vh - d.y));
+      const lim = limitResizeToFree(d.x, d.y, w, h, others);
+      next =
+        lim.w < MIN_BOX_W || lim.h < MIN_BOX_H
+          ? prev
+          : { x: d.x, y: d.y, w: lim.w, h: lim.h };
     }
     latestRef.current = next;
     setFrame(next);
@@ -197,7 +257,7 @@ export function WidgetBox({
   const end = (e: React.PointerEvent) => {
     const d = dragRef.current;
     dragRef.current = null;
-    void widgetsHitLock(false);
+    void widgetsHitLock(WIDGETS_WINDOW_LABEL, false);
     if (!d) return;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
